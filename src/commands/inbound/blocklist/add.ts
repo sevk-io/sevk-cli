@@ -1,41 +1,38 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { parseEnumFlag } from '~/lib/enum-flag'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
-
-const TYPES = ['EMAIL', 'DOMAIN', 'IP'] as const
-
-interface BlocklistEntry {
-  id: string
-  type: string
-  value: string
-  reason?: string | null
-}
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { parseEnumFlag } from '~/args/enum-flag'
+import { error, json, usageError } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
+import { BLOCKLIST_TYPES, type BlocklistEntry } from '~/types/blocklist-entry'
 
 export default defineCommand({
   meta: { name: 'add', description: 'Add an entry to the inbound blocklist' },
   args: {
     ...globalArgs,
-    type: { type: 'string', description: `Entry type: ${TYPES.join('|')}` },
+    type: { type: 'string', description: `Entry type: ${BLOCKLIST_TYPES.join('|')}` },
     value: { type: 'string', description: 'Value to block (email, domain, or IP)' },
     reason: { type: 'string', description: 'Reason for blocking' }
   },
   async run({ args }) {
-    if (!args.type) {
-      error(`Type is required. Use --type ${TYPES.join('|')}.`)
+    if (rejectEmptyFlags(args, ['value'])) {
+      return
+    }
+
+    if (args.type === undefined) {
+      usageError(`Type is required. Use --type ${BLOCKLIST_TYPES.join('|')}.`)
       process.exitCode = 1
 
       return
     }
 
-    let type: typeof TYPES[number]
+    let type: typeof BLOCKLIST_TYPES[number]
 
     try {
-      type = parseEnumFlag(String(args.type), '--type', TYPES, {
+      type = parseEnumFlag(String(args.type), '--type', BLOCKLIST_TYPES, {
         uppercase: true
       })
     } catch (err: unknown) {
@@ -46,7 +43,7 @@ export default defineCommand({
     }
 
     if (!args.value) {
-      error('Value is required. Use --value.')
+      usageError('Value is required. Use --value.')
       process.exitCode = 1
 
       return
@@ -77,7 +74,7 @@ export default defineCommand({
           ['ID', entry.id],
           ['Type', entry.type],
           ['Value', entry.value],
-          ['Reason', entry.reason || '-']
+          ['Reason', entry.reason ?? '-']
         ])
         console.log()
       }

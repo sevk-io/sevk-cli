@@ -1,45 +1,14 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
-
-interface BroadcastStatus {
-  id: string
-  name: string
-  status: string
-  totalContacts: number
-  emailsSent: number
-  failedEmails: number
-  pendingEmails: number
-  createdAt: string
-  sentAt: string | null
-  completedAt: string | null
-  scheduledAt: string | null
-  step?: string
-  stepLabel?: string
-  stepIndex?: number
-  stepTotal?: number
-  stepProgress?: number
-  warning?: { type: string, message: string, failedCount: number }
-  progress?: {
-    percentage: number
-    emailsSent: number
-    totalContacts: number
-    pendingEmails: number
-    estimatedTimeRemaining: string | null
-  }
-  sendingStartedAt?: string
-  schedule?: {
-    scheduledAt: string | null
-    timeUntilSend: number
-    willSendIn: string
-    isPastDue: boolean
-  }
-  completion?: { completedAt: string | null, totalEmailsSent: number, successRate: number }
-}
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { formatBroadcastStatus } from '~/output/broadcast-status'
+import { formatDuration } from '~/output/duration'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
+import type { BroadcastProgress } from '~/types/broadcast'
 
 export default defineCommand({
   meta: { name: 'status', description: 'Get broadcast sending status' },
@@ -53,7 +22,7 @@ export default defineCommand({
     try {
       const data = await withSpinner(
         { start: 'Fetching status...' },
-        () => client.get<BroadcastStatus>(`/broadcasts/${args.id}/status`)
+        () => client.get<BroadcastProgress>(apiPath`/broadcasts/${args.id}/status`)
       )
 
       if (isJsonOutput(args)) {
@@ -63,18 +32,28 @@ export default defineCommand({
         keyValue([
           ['ID', data.id],
           ['Name', data.name || '-'],
-          ['Status', data.status],
-          ['Total Contacts', String(data.totalContacts ?? '-')],
-          ['Emails Sent', String(data.emailsSent ?? '-')],
-          ['Failed', String(data.failedEmails ?? '-')],
-          ['Pending', String(data.pendingEmails ?? '-')]
+          ['Status', formatBroadcastStatus(data.status)],
+          ['Recipients', String(data.recipientCount)],
+          ['Sent', String(data.sentCount)],
+          ['Failed', String(data.failedCount)],
+          ['Pending', String(data.pendingCount)]
         ])
+
+        if (data.step !== undefined) {
+          const position = data.stepIndex !== undefined && data.stepCount !== undefined ? ` (${data.stepIndex} of ${data.stepCount})` : ''
+
+          console.log()
+          keyValue([
+            ['Step', `${data.stepLabel ?? data.step}${position}`],
+            ...(data.stepProgress !== undefined ? [['Step progress', `${Math.round(data.stepProgress)}%`] as [string, string]] : [])
+          ])
+        }
 
         if (data.progress) {
           console.log()
           keyValue([
             ['Progress', `${data.progress.percentage}%`],
-            ['Est. Remaining', data.progress.estimatedTimeRemaining || '-']
+            ['Est. Remaining', data.progress.estimatedTimeRemainingMs !== null ? formatDuration(data.progress.estimatedTimeRemainingMs) : '-']
           ])
         }
 
@@ -82,7 +61,7 @@ export default defineCommand({
           console.log()
           keyValue([
             ['Scheduled At', data.schedule.scheduledAt ?? '-'],
-            ['Sends In', data.schedule.willSendIn || '-']
+            ['Sends In', data.schedule.isPastDue ? 'Past due' : formatDuration(data.schedule.timeUntilSendMs)]
           ])
         }
 

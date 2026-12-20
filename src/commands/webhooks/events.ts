@@ -1,13 +1,17 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { table } from '~/output/table'
 
 interface WebhookEventsResponse {
-  items: string[]
-  events: Record<string, { name: string, description: string, category: string }>
+  items: {
+    name: string
+    category: 'EMAIL' | 'SUBSCRIPTION' | 'BROADCAST' | 'WORKFLOW'
+    description: string
+  }[]
 }
 
 export default defineCommand({
@@ -25,15 +29,12 @@ export default defineCommand({
       if (isJsonOutput(args)) {
         json(data)
       } else {
-        const events = data.items
-
         console.log()
-        console.log('  Available webhook events:')
-        console.log()
-        for (const event of events) {
-          console.log(`    ${event}`)
-        }
-
+        table(data.items, [
+          { key: 'name', label: 'Event' },
+          { key: 'category', label: 'Category' },
+          { key: 'description', label: 'Description' }
+        ])
         console.log()
       }
     } catch (err: unknown) {

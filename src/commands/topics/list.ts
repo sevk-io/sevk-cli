@@ -1,16 +1,16 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
+import { createClient } from '~/api/client'
+import type { PaginationResult } from '~/api/pagination'
 import {
-  assertCursorExclusive,
   paginationArgs,
   paginationQuery,
-  printPaginationInfo
-} from '~/lib/pagination'
-import { withSpinner } from '~/lib/spinner'
-import { table } from '~/lib/table'
+  rejectInvalidPagination
+} from '~/api/pagination'
+import { getClientOpts, globalArgs } from '~/args/args'
+import { audienceFilterQuery } from '~/args/audience-filter'
+import { runListCommand } from '~/command/list-command'
+import { table } from '~/output/table'
 
 interface Topic {
   id: string
@@ -18,63 +18,34 @@ interface Topic {
   createdAt: string
 }
 
-interface ListResponse {
-  items: Topic[]
-  total?: number
-  hasMore?: boolean
-  nextCursor?: string | null
-  prevCursor?: string | null
-}
-
 export default defineCommand({
-  meta: { name: 'list', description: 'List topics in an audience' },
+  meta: { name: 'list', description: 'List topics' },
   args: {
     ...globalArgs,
     ...paginationArgs,
-    'audience-id': { type: 'string', description: 'Audience ID', required: true },
+    'audience-id': { type: 'string', description: 'Only topics in this audience' },
     search: { type: 'string', description: 'Search by name or description' }
   },
-  async run({ args }) {
-    try {
-      assertCursorExclusive(args)
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
+  async run({ args, rawArgs }) {
+    const filter = audienceFilterQuery(args)
 
+    if (filter === undefined || rejectInvalidPagination(args)) {
       return
     }
 
     const client = await createClient(getClientOpts(args))
 
-    const query = paginationQuery(args)
-
-    if (args.search) {
-      query.search = args.search
-    }
-
-    try {
-      const result = await withSpinner(
-        { start: 'Fetching topics...' },
-        () => client.get<ListResponse>(`/audiences/${args['audience-id']}/topics`, query)
-      )
-
-      if (isJsonOutput(args)) {
-        json(result)
-
-        return
-      }
-
-      table(result.items, [
+    await runListCommand({
+      name: 'sevk topics list',
+      rawArgs,
+      args,
+      loading: 'Fetching topics...',
+      fetch: pagination => client.get<PaginationResult<Topic>>('/topics', { ...paginationQuery(pagination), ...filter }),
+      render: items => table(items, [
         { key: 'id', label: 'ID' },
-        { key: 'name', label: 'Name' },
+        { key: 'name', label: 'Name', shorten: true },
         { key: 'createdAt', label: 'Created', format: (v: string) => new Date(v).toLocaleDateString() }
       ])
-      printPaginationInfo('sevk topics list', args, result)
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
-      return
-    }
+    })
   }
 })

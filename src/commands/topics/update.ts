@@ -1,9 +1,12 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json, success } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { rejectEmptyUpdate } from '~/args/no-fields'
+import { error, json, success } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
 
 interface Topic {
   id: string
@@ -19,6 +22,10 @@ export default defineCommand({
     description: { type: 'string', description: 'New description' }
   },
   async run({ args }) {
+    if (rejectEmptyFlags(args, ['name'])) {
+      return
+    }
+
     const body: Record<string, string | number | boolean | undefined> = {}
 
     if (args.name !== undefined) {
@@ -29,12 +36,16 @@ export default defineCommand({
       body.description = args.description
     }
 
+    if (rejectEmptyUpdate(body, ['name', 'description'])) {
+      return
+    }
+
     const client = await createClient(getClientOpts(args))
 
     try {
       const topic = await withSpinner(
-        { start: 'Updating topic...', success: 'Topic updated' },
-        () => client.put<Topic>(`/topics/${args.id}`, body)
+        { start: 'Updating topic...' },
+        () => client.put<Topic>(apiPath`/topics/${args.id}`, body)
       )
 
       if (isJsonOutput(args)) {

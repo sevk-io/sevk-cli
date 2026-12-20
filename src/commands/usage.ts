@@ -1,103 +1,28 @@
 import { defineCommand } from 'citty'
-import pc from 'picocolors'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { pc } from '~/output/colors'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
+import type { FreeAllowance, Usage } from '~/types/usage'
 
-interface FreeEmails {
-  current?: number | null
-  limit?: number | null
-}
+type Rows = Array<[string, string]>
 
-interface OutboundUsage {
-  limitEmailsUsed?: number
-  monthlyEmailsUsed?: number | null
-  effectiveMonthlyEmailLimit?: number | null
-  monthlyRemaining?: number | null
-  monthlyEmailLimit?: number | null
-  adminMonthlyEmailLimit?: number | null
-  rateLimit?: number | null
-  freeEmails?: FreeEmails | null
-  resetAt?: string | number | null
-  pausedAt?: string | number | null
-  pausedReason?: string | null
-}
+const formatLimit = (n: number | null): string => n === null ? '∞' : String(n)
 
-interface InboundUsage {
-  monthlyEmailsUsed?: number | null
-  monthlyEmailLimit?: number | null
-  monthlyRemaining?: number | null
-  freeEmails?: FreeEmails | null
-  resetAt?: string | number | null
-  pausedAt?: string | number | null
-  pausedReason?: string | null
-}
+const formatUsage = (current: number | null, limit: number | null): string => `${current ?? '-'} / ${formatLimit(limit)}`
 
-interface UsageData {
-  balance?: number | string | null
-  outboundEmailPrice?: number | string | null
-  inboundEmailPrice?: number | string | null
-  audiencesCount?: number | null
-  audienceLimit?: number | null
-  contactsCount?: number | null
-  contactLimit?: number | null
-  broadcastsCount?: number | null
-  broadcastLimit?: number | null
-  domainsCount?: number | null
-  domainLimit?: number | null
-  webhooksCount?: number | null
-  webhookLimit?: number | null
-  inboundEmailsCount?: number | null
-  storageUsed?: string | number | null
-  storageLimit?: string | number | null
-  outbound?: OutboundUsage | null
-  inbound?: InboundUsage | null
-}
+const formatFreeTier = ({ used, limit }: FreeAllowance): string => `${used} / ${limit ?? 'None'}`
 
-const formatLimit = (n: number | null | undefined): string => {
-  if (n === null) {
+const formatBytes = (raw: string | null): string => {
+  if (raw === null) {
     return '∞'
   }
 
-  if (n === undefined) {
-    return '-'
-  }
-
-  return String(n)
-}
-
-const formatUsage = (current: number | null | undefined, limit: number | null | undefined): string => {
-  const used = current ?? 0
-
-  return `${used} / ${formatLimit(limit)}`
-}
-
-const formatFreeTier = (current: number | null | undefined, limit: number | null | undefined): string => {
-  const used = current ?? 0
-
-  if (limit === null || limit === undefined) {
-    return `${used} / None`
-  }
-
-  return `${used} / ${limit}`
-}
-
-const formatBytes = (raw: string | number | null | undefined): string => {
-  if (raw === null || raw === undefined) {
-    return '∞'
-  }
-
-  const n = typeof raw === 'string' ? Number(raw) : raw
-
-  if (!Number.isFinite(n)) {
-    return String(raw)
-  }
-
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  let v = n
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+  let v = Number(raw)
   let i = 0
 
   while (v >= 1024 && i < units.length - 1) {
@@ -105,6 +30,31 @@ const formatBytes = (raw: string | number | null | undefined): string => {
   }
 
   return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${units[i]}`
+}
+
+const quotaState = (quota: { resetAt: string | null, pausedAt: string | null, pausedReason: string | null }): Rows => {
+  const rows: Rows = []
+
+  if (quota.resetAt) {
+    rows.push(['Resets', new Date(quota.resetAt).toLocaleString()])
+  }
+
+  if (quota.pausedAt) {
+    rows.push(['Paused', pc.red(new Date(quota.pausedAt).toLocaleString())])
+
+    if (quota.pausedReason) {
+      rows.push(['Reason', quota.pausedReason])
+    }
+  }
+
+  return rows
+}
+
+const section = (title: string, rows: Rows): void => {
+  console.log()
+  console.log(pc.bold(`  ${title}`))
+  console.log()
+  keyValue(rows)
 }
 
 export default defineCommand({
@@ -116,7 +66,7 @@ export default defineCommand({
     try {
       const data = await withSpinner(
         { start: 'Fetching usage...' },
-        () => client.get<UsageData>('/limits')
+        () => client.get<Usage>('/usage')
       )
 
       if (isJsonOutput(args)) {
@@ -125,104 +75,50 @@ export default defineCommand({
         return
       }
 
-      const billingRows: Array<[string, string]> = []
+      const { outbound, inbound, automation } = data
 
-      if (data.balance != null) {
-        billingRows.push(['Balance', `$${data.balance}`])
-      }
+      section('Project Usage', [
+        ['Project', data.projectName],
+        ['Project ID', data.projectId]
+      ])
 
-      if (data.outboundEmailPrice != null) {
-        billingRows.push(['Email Price', `$${data.outboundEmailPrice}/email`])
-      }
-
-      if (data.inboundEmailPrice != null) {
-        billingRows.push(['Inbound Price', `$${data.inboundEmailPrice}/email`])
-      }
-
-      if (billingRows.length > 0) {
-        console.log()
-        console.log(pc.bold('  Project Usage'))
-        console.log()
-        keyValue(billingRows)
-      }
-
-      console.log()
-      console.log(pc.bold('  Resources'))
-      console.log()
-
-      keyValue([
+      section('Resources', [
         ['Audiences', formatUsage(data.audiencesCount, data.audienceLimit)],
         ['Contacts', formatUsage(data.contactsCount, data.contactLimit)],
-        ['Broadcasts', formatUsage(data.broadcastsCount, data.broadcastLimit)],
+        ['Broadcasts this month', formatUsage(data.monthlyBroadcastsUsed, data.broadcastLimit)],
         ['Domains', formatUsage(data.domainsCount, data.domainLimit)],
         ['Webhooks', formatUsage(data.webhooksCount, data.webhookLimit)],
-        ['Inbound Emails', String(data.inboundEmailsCount ?? 0)],
+        ['Inbound Emails', String(data.inboundEmailsCount)],
         ['Storage', `${formatBytes(data.storageUsed)} / ${formatBytes(data.storageLimit)}`]
       ])
 
-      if (data.outbound) {
-        const ob = data.outbound
+      section('Outbound', [
+        ['Monthly', formatUsage(outbound.monthlyEmailsUsed, outbound.adminMonthlyEmailLimit)],
+        ['Since reset', formatUsage(outbound.limitEmailsUsed, outbound.monthlyEmailLimit)],
+        ['Remaining', formatLimit(outbound.monthlyRemaining)],
+        ['User cap', outbound.monthlyEmailLimit === null ? '-' : String(outbound.monthlyEmailLimit)],
+        ['Admin cap', outbound.adminMonthlyEmailLimit === null ? '-' : String(outbound.adminMonthlyEmailLimit)],
+        ['Rate (per second)', formatLimit(outbound.rateLimit)],
+        ['Free Emails', formatFreeTier(outbound.freeEmails)],
+        ...quotaState(outbound)
+      ])
 
-        console.log()
-        console.log(pc.bold('  Outbound'))
-        console.log()
+      section('Inbound', [
+        ['Monthly', formatUsage(inbound.monthlyEmailsUsed, inbound.monthlyEmailLimit)],
+        ['Remaining', formatLimit(inbound.monthlyRemaining)],
+        ['Free Emails', formatFreeTier(inbound.freeEmails)],
+        ...quotaState(inbound)
+      ])
 
-        const rows: Array<[string, string]> = [
-          ['Monthly', formatUsage(ob.monthlyEmailsUsed, ob.adminMonthlyEmailLimit)],
-          ['Since reset', formatUsage(ob.limitEmailsUsed, ob.monthlyEmailLimit)],
-          ['Remaining', ob.monthlyRemaining == null ? '∞' : String(ob.monthlyRemaining)],
-          ['User cap', ob.monthlyEmailLimit == null ? '-' : String(ob.monthlyEmailLimit)],
-          ['Admin cap', ob.adminMonthlyEmailLimit == null ? '-' : String(ob.adminMonthlyEmailLimit)],
-          ['Rate (per second)', formatLimit(ob.rateLimit)]
-        ]
-
-        if (ob.freeEmails) {
-          rows.push(['Free Emails', formatFreeTier(ob.freeEmails.current, ob.freeEmails.limit)])
-        }
-
-        if (ob.resetAt) {
-          rows.push(['Resets', new Date(ob.resetAt).toLocaleString()])
-        }
-
-        if (ob.pausedAt) {
-          rows.push(['Paused', pc.red(new Date(ob.pausedAt).toLocaleString())])
-          if (ob.pausedReason) {
-            rows.push(['Reason', ob.pausedReason])
-          }
-        }
-
-        keyValue(rows)
-      }
-
-      if (data.inbound) {
-        const ib = data.inbound
-
-        console.log()
-        console.log(pc.bold('  Inbound'))
-        console.log()
-
-        const rows: Array<[string, string]> = [
-          ['Monthly', formatUsage(ib.monthlyEmailsUsed, ib.monthlyEmailLimit)],
-          ['Remaining', ib.monthlyRemaining == null ? '∞' : String(ib.monthlyRemaining)]
-        ]
-
-        if (ib.freeEmails) {
-          rows.push(['Free Emails', formatFreeTier(ib.freeEmails.current, ib.freeEmails.limit)])
-        }
-
-        if (ib.resetAt) {
-          rows.push(['Resets', new Date(ib.resetAt).toLocaleString()])
-        }
-
-        if (ib.pausedAt) {
-          rows.push(['Paused', pc.red(new Date(ib.pausedAt).toLocaleString())])
-          if (ib.pausedReason) {
-            rows.push(['Reason', ib.pausedReason])
-          }
-        }
-
-        keyValue(rows)
-      }
+      section('Automation', [
+        ['Active workflows', formatUsage(automation.activeWorkflowCount, automation.activeWorkflowLimit)],
+        ['Steps per workflow', String(automation.workflowStepLimit)],
+        ['Monthly emails', formatUsage(automation.monthlyEmailsUsed, automation.monthlyEmailLimit)],
+        ['Free Runs', formatFreeTier(automation.freeRuns)],
+        ['Paid runs', String(automation.paidRunsUsed)],
+        ['Events today', formatUsage(automation.dailyEventsUsed, automation.dailyEventLimit)],
+        ['Emails per contact per day', formatLimit(automation.contactDailyEmailLimit)]
+      ])
 
       console.log()
     } catch (err: unknown) {

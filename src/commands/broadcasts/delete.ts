@@ -1,50 +1,28 @@
-import * as p from '@clack/prompts'
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import {
-  error,
-  isInteractive,
-  json,
-  success
-} from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
+import { apiPath } from '~/api/api-path'
+import { globalArgs } from '~/args/args'
+import { runDelete } from '~/command/delete-command'
+import { broadcastLabel, type BroadcastSummary } from '~/output/broadcast-label'
+import { confirmationTarget } from '~/prompts/confirmation-target'
+import type { DeleteResponse } from '~/types/delete-response'
 
 export default defineCommand({
-  meta: { name: 'delete', description: 'Delete a broadcast' },
+  meta: { name: 'delete', description: 'Delete a DRAFT, CANCELLED or FAILED broadcast' },
   args: {
     ...globalArgs,
     id: { type: 'positional', description: 'Broadcast ID', required: true },
     yes: { type: 'boolean', alias: 'y', description: 'Skip confirmation' }
   },
   async run({ args }) {
-    if (!args.yes && isInteractive()) {
-      const confirm = await p.confirm({ message: `Delete broadcast ${args.id}?` })
+    const path = apiPath`/broadcasts/${args.id}`
 
-      if (p.isCancel(confirm) || !confirm) {
-        return
-      }
-    }
-
-    const client = await createClient(getClientOpts(args))
-
-    try {
-      const result = await withSpinner(
-        { start: 'Deleting broadcast...', success: 'Broadcast deleted' },
-        () => client.delete<{ id: string, deleted: true }>(`/broadcasts/${args.id}`)
-      )
-
-      if (isJsonOutput(args)) {
-        json(result ?? { id: args.id, deleted: true })
-      } else {
-        success('Broadcast deleted')
-      }
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
-      return
-    }
+    await runDelete({
+      args,
+      request: client => client.delete<DeleteResponse>(path),
+      question: async client => `Delete broadcast ${await confirmationTarget<BroadcastSummary>(client, apiPath`/broadcasts/${args.id}`, args.id, broadcastLabel)}?`,
+      start: 'Deleting broadcast...',
+      done: () => 'Broadcast deleted'
+    })
   }
 })

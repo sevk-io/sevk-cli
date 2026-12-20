@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 
-import { parseApiError } from '../src/lib/api-error-parser'
+import { parseApiError } from '../src/api/api-error-parser'
 
 describe('API errors', () => {
   it('keeps transport status and structured metadata', () => {
@@ -23,14 +23,21 @@ describe('API errors', () => {
     expect(error.retryAfter).toBe(7)
   })
 
-  it('parses the internal error branch', () => {
-    const body = { error: 'Payload Too Large', message: 'body too large' }
+  it('reads the flat envelope the server answers for a body that is too large', () => {
+    const body = { message: 'Request body exceeds the configured size limit', code: 'PAYLOAD_TOO_LARGE', statusCode: 413 }
     const error = parseApiError(body, 413)
 
     expect(error.statusCode).toBe(413)
-    expect(error.code).toBe('UNKNOWN_ERROR')
-    expect(error.message).toBe('body too large')
+    expect(error.code).toBe('PAYLOAD_TOO_LARGE')
+    expect(error.message).toBe('Request body exceeds the configured size limit')
     expect(error.responseBody).toBe(body)
+  })
+
+  it('does not unwrap a nested error object', () => {
+    const error = parseApiError({ error: { message: 'inner', code: 'INNER' } }, 400)
+
+    expect(error.code).toBe('UNKNOWN_ERROR')
+    expect(error.message).toBe('Request failed with status 400')
   })
 
   it('rejects invalid Retry-After values', () => {

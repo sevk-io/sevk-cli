@@ -1,23 +1,23 @@
-import { readFile } from 'node:fs/promises'
-
 import { defineCommand } from 'citty'
 
-import { error } from '~/lib/output'
+import { rejectEmptyOperand } from '~/args/empty-flag'
+import { ignoringGlobals } from '~/args/ignored-globals'
+import { readTextFile } from '~/input/text-file'
+import { countOf } from '~/output/plural'
 
-export default defineCommand({
+export default ignoringGlobals(['api-key', 'base-url', 'profile'], defineCommand({
   meta: { name: 'variables', description: 'List variables used in a markup file' },
   args: {
     file: { type: 'positional', description: 'Markup file to scan', required: true }
   },
   async run({ args }) {
-    let content: string
+    if (rejectEmptyOperand(args.file, 'File')) {
+      return
+    }
 
-    try {
-      content = await readFile(args.file, 'utf-8')
-    } catch {
-      error(`Cannot read file: ${args.file}`)
-      process.exitCode = 1
+    const content = await readTextFile(args.file)
 
+    if (content === undefined) {
       return
     }
 
@@ -37,9 +37,9 @@ export default defineCommand({
       return
     }
 
-    console.log(`Found ${variables.size} variable(s):\n`)
+    console.log(`Found ${countOf(variables.size, 'variable')}:\n`)
     for (const v of variables) {
       console.log(`  {{${v}}}`)
     }
   }
-})
+}))

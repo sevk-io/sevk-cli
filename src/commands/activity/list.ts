@@ -1,54 +1,38 @@
 import { defineCommand } from 'citty'
 
-import { type ActivityAction, parseActivityActionList } from '~/lib/activity-action'
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import type { QueryParameters } from '~/lib/client-types'
-import { parseEnumFlag } from '~/lib/enum-flag'
-import { error, isMenuMode, json } from '~/lib/output'
-import type { PaginationRequest } from '~/lib/pagination'
+import { createClient } from '~/api/client'
+import type { PaginationRequest, PaginationResult } from '~/api/pagination'
 import {
-  assertCursorExclusive,
-  interactivePaginate,
-  paginationArgs,
-  paginationQuery
-} from '~/lib/pagination'
-import { withSpinner } from '~/lib/spinner'
-import { table } from '~/lib/table'
-
-const ACTIVITY_CATEGORIES = ['EMAIL', 'SUBSCRIPTION', 'all'] as const
-
-interface ActivityItem {
-  action?: string
-  eventType?: string
-  contactEmail?: string | null
-  description?: string | null
-  createdAt?: string
-}
-
-interface ActivityResponse {
-  items: ActivityItem[]
-  total?: number
-  hasMore?: boolean
-  nextCursor?: string | null
-  prevCursor?: string | null
-  totalPages?: number
-  page?: number
-}
+  cursorPaginationArgs,
+  paginationQuery,
+  rejectInvalidPagination
+} from '~/api/pagination'
+import { type ActivityAction, parseActivityActionList } from '~/args/activity-action'
+import { getClientOpts, globalArgs } from '~/args/args'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { parseEnumFlag } from '~/args/enum-flag'
+import { optionValues, repeatableOption } from '~/args/repeatable-option'
+import { runListCommand } from '~/command/list-command'
+import { error } from '~/output/output'
+import { table } from '~/output/table'
+import { ACTIVITY_EVENT_TYPES, type ActivityEventType, type ActivityItem } from '~/types/activity-item'
+import type { QueryParameters } from '~/types/client-types'
 
 const columns = [
+  { key: 'id', label: 'ID' },
   { key: 'action', label: 'Action' },
   { key: 'contact', label: 'Contact' },
-  { key: 'description', label: 'Description' },
+  { key: 'description', label: 'Description', shorten: true },
   { key: 'createdAt', label: 'Date' }
 ]
 
 const mapItems = (items: ActivityItem[]) => {
   return items.map((e) => ({
-    action: e.action || e.eventType,
-    contact: e.contactEmail || '-',
+    id: e.id,
+    action: e.action,
+    contact: e.contact?.email || e.email?.to || e.contact?.id || '-',
     description: e.description || '-',
-    createdAt: e.createdAt ? new Date(e.createdAt).toLocaleString() : '-'
+    createdAt: new Date(e.createdAt).toLocaleString()
   }))
 }
 
@@ -56,36 +40,35 @@ export default defineCommand({
   meta: { name: 'list', description: 'List project activity' },
   args: {
     ...globalArgs,
-    category: { type: 'string', description: 'Filter by category (EMAIL, SUBSCRIPTION) - case sensitive' },
-    type: { type: 'string', description: 'Filter by action, comma-separated (e.g. DELIVERED,OPENED,CLICKED)' },
-    days: { type: 'string', description: 'Show activity from last N days' },
+    'event-type': { type: 'string', description: 'Filter by event type (EMAIL, SUBSCRIPTION) - case sensitive' },
+    action: repeatableOption({ type: 'string', description: 'Filter by action, comma-separated (e.g. DELIVERED,OPENED,CLICKED)' }),
+    from: { type: 'string', description: 'Only activity at or after this RFC 3339 time' },
+    to: { type: 'string', description: 'Only activity at or before this RFC 3339 time' },
     search: { type: 'string', description: 'Search by email, subject, or broadcast name' },
-    ...paginationArgs
+    ...cursorPaginationArgs
   },
-  async run({ args }) {
-    try {
-      assertCursorExclusive(args)
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
+  async run({ args, cmd, rawArgs }) {
+    if (rejectEmptyFlags(args, ['from', 'to', 'search'])) {
       return
     }
 
-    const client = await createClient(getClientOpts(args))
+    if (rejectInvalidPagination(args)) {
+      return
+    }
 
     const params: {
-      category?: typeof ACTIVITY_CATEGORIES[number]
-      type?: ActivityAction[]
-      days?: string
+      eventType?: ActivityEventType
+      action?: ActivityAction[]
+      from?: string
+      to?: string
       search?: string
     } = {}
-    let category: typeof ACTIVITY_CATEGORIES[number] | undefined
+    let eventType: ActivityEventType | undefined
     let actions: ActivityAction[] | undefined
 
     try {
-      category = parseEnumFlag(args.category, '--category', ACTIVITY_CATEGORIES)
-      actions = args.type !== undefined ? parseActivityActionList(args.type) : undefined
+      eventType = parseEnumFlag(args['event-type'], '--event-type', ACTIVITY_EVENT_TYPES)
+      actions = args.action !== undefined ? parseActivityActionList(optionValues(cmd, 'action', args.action) ?? []) : undefined
     } catch (err: unknown) {
       error(err)
       process.exitCode = 1
@@ -93,16 +76,20 @@ export default defineCommand({
       return
     }
 
-    if (category) {
-      params.category = category
+    if (eventType) {
+      params.eventType = eventType
     }
 
     if (actions) {
-      params.type = actions
+      params.action = actions
     }
 
-    if (args.days) {
-      params.days = args.days
+    if (args.from) {
+      params.from = args.from
+    }
+
+    if (args.to) {
+      params.to = args.to
     }
 
     if (args.search) {
@@ -114,70 +101,19 @@ export default defineCommand({
       ...paginationQuery(pagination)
     })
 
-    try {
-      if (isJsonOutput(args)) {
-        const data = await withSpinner(
-          { start: 'Fetching activity...' },
-          () => client.get<ActivityResponse>('/activity', buildQuery(args))
-        )
+    const client = await createClient(getClientOpts(args))
 
-        json(data)
-
-        return
-      }
-
-      if (isMenuMode()) {
-        await interactivePaginate({
-          fetch: pagination => client.get<ActivityResponse>('/activity', buildQuery(pagination)),
-          render: (items) => {
-            if (items.length === 0) {
-              console.log('\n  No activity found.\n')
-
-              return
-            }
-
-            console.log()
-            table(mapItems(items), columns)
-          },
-          limit: Number(args.limit || 20),
-          args
-        })
-
-        return
-      }
-
-      const data = await withSpinner(
-        { start: 'Fetching activity...' },
-        () => client.get<ActivityResponse>('/activity', buildQuery(args))
-      )
-      const items = data.items
-
-      if (items.length === 0) {
-        console.log('\n  No activity found.\n')
-
-        return
-      }
-
-      console.log()
-      table(mapItems(items), columns)
-      if (data.hasMore !== undefined) {
-        // Direction-aware hint: walking backward (--before X) should
-        // continue with --before prevCursor, not --after nextCursor.
-        const wentBackward = args.before !== undefined
-
-        if (data.hasMore && wentBackward && data.prevCursor) {
-          console.log(`\n  prev: sevk activity list --before ${data.prevCursor}\n`)
-        } else if (data.hasMore && !wentBackward && data.nextCursor) {
-          console.log(`\n  next: sevk activity list --after ${data.nextCursor}\n`)
-        }
-      } else if (data.totalPages) {
-        console.log(`\n  Page ${data.page} of ${data.totalPages} (${data.total} total)\n`)
-      }
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
-      return
-    }
+    await runListCommand({
+      name: 'sevk activity list',
+      rawArgs,
+      args,
+      loading: 'Fetching activity...',
+      fetch: pagination => client.get<PaginationResult<ActivityItem>>('/activity', buildQuery(pagination)),
+      render: (items) => {
+        console.log()
+        table(mapItems(items), columns)
+      },
+      empty: 'No activity found.'
+    })
   }
 })

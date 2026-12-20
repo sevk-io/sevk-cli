@@ -1,25 +1,13 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
-
-interface Webhook {
-  id: string
-  url: string
-  events: string[]
-  enabled: boolean
-  secret: string | null
-  failureCount: number
-  lastFailureAt: string | null
-  lastDeliveryAt: string | null
-  disabledAt: string | null
-  projectId: string
-  createdAt: string
-  updatedAt: string
-}
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
+import type { Webhook } from '~/output/webhook'
+import { webhookRows } from '~/output/webhook'
 
 export default defineCommand({
   meta: { name: 'get', description: 'Get a webhook' },
@@ -33,40 +21,23 @@ export default defineCommand({
     try {
       const webhook = await withSpinner(
         { start: 'Fetching webhook...' },
-        () => client.get<Webhook>(`/webhooks/${args.id}`)
+        () => client.get<Webhook>(apiPath`/webhooks/${args.id}`)
       )
 
       if (isJsonOutput(args)) {
         json(webhook)
       } else {
         const fmtDate = (v: string | null | undefined) => (v ? new Date(v).toLocaleString() : '-')
-        const rows: [string, string][] = [
-          ['ID', webhook.id],
-          ['URL', webhook.url],
-          ['Events', Array.isArray(webhook.events) ? webhook.events.join(', ') : '-'],
-          ['Enabled', webhook.enabled ? 'Yes' : 'No']
-        ]
-
-        if (webhook.failureCount !== undefined && webhook.failureCount !== null) {
-          rows.push(['Failure count', String(webhook.failureCount)])
-        }
-
-        if ('lastFailureAt' in webhook) {
-          rows.push(['Last failure', fmtDate(webhook.lastFailureAt)])
-        }
-
-        if ('lastDeliveryAt' in webhook) {
-          rows.push(['Last delivery', fmtDate(webhook.lastDeliveryAt)])
-        }
-
-        if ('disabledAt' in webhook) {
-          rows.push(['Disabled at', fmtDate(webhook.disabledAt)])
-        }
-
-        rows.push(['Created', fmtDate(webhook.createdAt)])
-
         console.log()
-        keyValue(rows)
+        keyValue([
+          ...webhookRows(webhook),
+          ['Signing secret', webhook.hasSecret ? 'Set' : 'None'],
+          ['Failure count', String(webhook.failureCount)],
+          ['Last failure', fmtDate(webhook.lastFailureAt)],
+          ['Last delivery', fmtDate(webhook.lastDeliveryAt)],
+          ['Disabled at', fmtDate(webhook.disabledAt)],
+          ['Created', fmtDate(webhook.createdAt)]
+        ])
         console.log()
       }
     } catch (err: unknown) {

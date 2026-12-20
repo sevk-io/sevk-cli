@@ -1,10 +1,11 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
 
 interface TestResult {
   success: boolean
@@ -26,9 +27,10 @@ export default defineCommand({
       const result = await withSpinner(
         {
           start: 'Sending test webhook...',
-          success: (response) => response.success ? 'Test webhook sent' : 'Test webhook failed'
+          success: (response) => response.success ? 'Test webhook sent' : 'Test webhook failed',
+          failed: response => !response.success
         },
-        () => client.post<TestResult>(`/webhooks/${args.id}/test`)
+        () => client.post<TestResult>(apiPath`/webhooks/${args.id}/test`)
       )
 
       if (!result.success) {

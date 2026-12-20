@@ -1,38 +1,22 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, isMenuMode, json } from '~/lib/output'
-import type { PaginationRequest } from '~/lib/pagination'
+import { createClient } from '~/api/client'
+import type { PaginationRequest, PaginationResult } from '~/api/pagination'
 import {
-  assertCursorExclusive,
-  interactivePaginate,
   paginationArgs,
   paginationQuery,
-  printPaginationInfo
-} from '~/lib/pagination'
-import { withSpinner } from '~/lib/spinner'
-import { table } from '~/lib/table'
-
-interface Template {
-  id: string
-  title: string
-  style?: string | null
-  createdAt: string
-}
-
-interface ListResponse {
-  items: Template[]
-  total?: number
-  hasMore?: boolean
-  nextCursor?: string | null
-  prevCursor?: string | null
-}
+  rejectInvalidPagination
+} from '~/api/pagination'
+import { getClientOpts, globalArgs } from '~/args/args'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { runListCommand } from '~/command/list-command'
+import { table } from '~/output/table'
+import type { Template } from '~/types/template-record'
 
 const columns = [
   { key: 'id', label: 'ID' },
-  { key: 'title', label: 'Title' },
-  { key: 'style', label: 'Style', format: (v: string) => v || '-' },
+  { key: 'title', label: 'Title', shorten: true },
+  { key: 'style', label: 'Style' },
   { key: 'createdAt', label: 'Created', format: (v: string) => new Date(v).toLocaleDateString() }
 ]
 
@@ -43,13 +27,12 @@ export default defineCommand({
     ...paginationArgs,
     search: { type: 'string', description: 'Search by title or content' }
   },
-  async run({ args }) {
-    try {
-      assertCursorExclusive(args)
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
+  async run({ args, rawArgs }) {
+    if (rejectEmptyFlags(args, ['search'])) {
+      return
+    }
 
+    if (rejectInvalidPagination(args)) {
       return
     }
 
@@ -65,41 +48,13 @@ export default defineCommand({
       return q
     }
 
-    try {
-      if (isJsonOutput(args)) {
-        const result = await withSpinner(
-          { start: 'Fetching templates...' },
-          () => client.get<ListResponse>('/templates', buildQuery(args))
-        )
-
-        json(result)
-
-        return
-      }
-
-      if (isMenuMode()) {
-        await interactivePaginate<Template>({
-          fetch: pagination => client.get<ListResponse>('/templates', buildQuery(pagination)),
-          render: (items) => table(items, columns),
-          limit: Number(args.limit || 20),
-          args
-        })
-
-        return
-      }
-
-      const result = await withSpinner(
-        { start: 'Fetching templates...' },
-        () => client.get<ListResponse>('/templates', buildQuery(args))
-      )
-
-      table(result.items, columns)
-      printPaginationInfo('sevk templates list', args, result)
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
-      return
-    }
+    await runListCommand({
+      name: 'sevk templates list',
+      rawArgs,
+      args,
+      loading: 'Fetching templates...',
+      fetch: pagination => client.get<PaginationResult<Template>>('/templates', buildQuery(pagination)),
+      render: (items) => table(items, columns)
+    })
   }
 })

@@ -1,31 +1,41 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json, success } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { error, json, success } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { confirmAction } from '~/prompts/confirm'
 
-interface MutationResponse {
+interface CancelledEmail {
   id: string
+  status: string
 }
 
 export default defineCommand({
   meta: { name: 'cancel', description: 'Cancel a scheduled email' },
   args: {
     ...globalArgs,
-    id: { type: 'positional', description: 'Email ID', required: true }
+    id: { type: 'positional', description: 'Email ID', required: true },
+    yes: { type: 'boolean', alias: 'y', description: 'Skip confirmation' }
   },
   async run({ args }) {
+    const path = apiPath`/emails/${args.id}/cancel`
+
+    if (!await confirmAction(`Cancel email ${args.id}?`, args.yes)) {
+      return
+    }
+
     const client = await createClient(getClientOpts(args))
 
     try {
       const result = await withSpinner(
-        { start: 'Cancelling email...', success: 'Email cancelled' },
-        () => client.post<MutationResponse>(`/emails/${args.id}/cancel`)
+        { start: 'Cancelling email...' },
+        () => client.post<CancelledEmail>(path)
       )
 
       if (isJsonOutput(args)) json(result)
-      else success(`Email cancelled (${result.id})`)
+      else success(`Email cancelled (${result.id}, ${result.status})`)
     } catch (err: unknown) {
       error(err)
       process.exitCode = 1

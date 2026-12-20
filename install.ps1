@@ -55,7 +55,6 @@ function Main {
 
     Write-Host "Installing sevk v$Version (win32-$arch)..."
 
-    # Download
     Invoke-WebRequest -Uri $url -OutFile $tempZip -UseBasicParsing
     Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/v$Version/SHA256SUMS" -OutFile $checksumFile -UseBasicParsing
     $artifactPattern = [regex]::Escape($artifact)
@@ -73,7 +72,6 @@ function Main {
         exit 1
     }
 
-    # Extract
     if (-not (Test-Path $InstallDir)) {
         New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
     }
@@ -83,7 +81,6 @@ function Main {
     Write-Host ""
     Write-Host "Installed sevk to $InstallDir\sevk.cmd"
 
-    # Add to PATH if not already there
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
     if ($userPath -notlike "*$InstallDir*") {
         [Environment]::SetEnvironmentVariable("Path", "$InstallDir;$userPath", "User")

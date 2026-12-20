@@ -1,30 +1,27 @@
-import * as p from '@clack/prompts'
 import { defineCommand } from 'citty'
 
-import { removeAllProfiles, removeProfile } from '~/lib/config'
+import { ignoringGlobals } from '~/args/ignored-globals'
+import { removeAllProfiles, resolveProfileName } from '~/config/config'
+import { removeSavedProfile } from '~/config/profile-removal'
 import {
-  error,
-  isInteractive,
   json,
   shouldOutputJson,
   success
-} from '~/lib/output'
+} from '~/output/output'
+import { confirmAction } from '~/prompts/confirm'
 
-export default defineCommand({
+export default ignoringGlobals(['api-key', 'base-url'], defineCommand({
   meta: { name: 'logout', description: 'Remove saved credentials' },
   args: {
     profile: { type: 'string', description: 'Remove specific profile' },
     all: { type: 'boolean', description: 'Remove all profiles' },
-    json: { type: 'boolean', description: 'Output as JSON' }
+    json: { type: 'boolean', description: 'Output as JSON' },
+    yes: { type: 'boolean', alias: 'y', description: 'Skip confirmation' }
   },
   async run({ args }) {
     if (args.all) {
-      if (isInteractive()) {
-        const confirm = await p.confirm({ message: 'Remove all saved profiles?' })
-
-        if (p.isCancel(confirm) || !confirm) {
-          return
-        }
+      if (!await confirmAction('Remove all saved profiles?', args.yes)) {
+        return
       }
 
       await removeAllProfiles()
@@ -37,19 +34,8 @@ export default defineCommand({
       return
     }
 
-    const name = args.profile || 'default'
+    const name = await resolveProfileName(args.profile)
 
-    if (await removeProfile(name)) {
-      if (shouldOutputJson(args)) {
-        json({ success: true, removed: name })
-      } else {
-        success(`Profile "${name}" removed`)
-      }
-    } else {
-      error(`Profile "${name}" not found`)
-      process.exitCode = 1
-
-      return
-    }
+    await removeSavedProfile(name, args)
   }
-})
+}))

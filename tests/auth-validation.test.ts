@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
-import { validateApiKeyAgainstApi } from '../src/lib/auth-validation'
-import { SevkApiError } from '../src/lib/sevk-api-error'
+import { validateApiKeyAgainstApi } from '../src/api/auth-validation'
+import { SevkApiError } from '../src/api/sevk-api-error'
 
 const clientThrowing = (error: Error) => ({
   get: async () => { throw error }

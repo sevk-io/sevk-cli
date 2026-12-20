@@ -1,10 +1,10 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { table } from '~/lib/table'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { table } from '~/output/table'
 
 export default defineCommand({
   meta: { name: 'regions', description: 'List available AWS SES regions' },

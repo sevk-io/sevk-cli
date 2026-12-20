@@ -1,16 +1,12 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { table } from '~/lib/table'
-
-interface DnsRecord {
-  type: string
-  name: string
-  value: string
-}
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { type DnsRecord, dnsRecordColumns, dnsRecordRows } from '~/output/dns-record'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { table } from '~/output/table'
 
 export default defineCommand({
   meta: { name: 'dns-records', description: 'Get DNS records for a domain' },
@@ -24,7 +20,7 @@ export default defineCommand({
     try {
       const result = await withSpinner(
         { start: 'Fetching DNS records...' },
-        () => client.get<{ items: DnsRecord[] }>(`/domains/${args.id}/dns-records`)
+        () => client.get<{ items: DnsRecord[] }>(apiPath`/domains/${args.id}/dns-records`)
       )
 
       const records = result.items
@@ -41,25 +37,8 @@ export default defineCommand({
         return
       }
 
-      const rows = records.map(r => {
-        if (r.type === 'MX') {
-          const match = r.value.match(/^(\d+)\s+(.+)$/)
-
-          if (match) {
-            return { type: r.type, name: r.name, priority: match[1], value: match[2] }
-          }
-        }
-
-        return { type: r.type, name: r.name, priority: '-', value: r.value }
-      })
-
       console.log()
-      table(rows, [
-        { key: 'type', label: 'Type' },
-        { key: 'name', label: 'Name' },
-        { key: 'priority', label: 'Priority' },
-        { key: 'value', label: 'Value' }
-      ])
+      table(dnsRecordRows(records), dnsRecordColumns)
       console.log()
     } catch (err: unknown) {
       error(err)

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 
-import { maskKey, validateBaseUrl, validateKeyFormat } from '../src/lib/config'
+import { maskKey, validateBaseUrl, validateKeyFormat } from '../src/config/config'
 
 describe('Config Utils', () => {
   it('should validate correct API key format', () => {

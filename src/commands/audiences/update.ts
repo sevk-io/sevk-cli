@@ -1,16 +1,17 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { parseEnumFlag } from '~/lib/enum-flag'
-import { error, json, success } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { audienceVisibilityHelp, parseAudienceVisibility } from '~/args/audience-visibility'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { rejectEmptyUpdate } from '~/args/no-fields'
+import { error, json, success } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
 
 interface Audience {
   id: string
 }
-
-const VISIBILITIES = ['PUBLIC', 'PRIVATE'] as const
 
 export default defineCommand({
   meta: { name: 'update', description: 'Update an audience' },
@@ -19,19 +20,16 @@ export default defineCommand({
     id: { type: 'positional', description: 'Audience ID', required: true },
     name: { type: 'string', description: 'New name' },
     description: { type: 'string', description: 'New description' },
-    'visibility': { type: 'string', description: 'Visibility: PUBLIC or PRIVATE' }
+    'visibility': { type: 'string', description: audienceVisibilityHelp }
   },
   async run({ args }) {
-    let visibility: typeof VISIBILITIES[number] | undefined
+    if (rejectEmptyFlags(args, ['name'])) {
+      return
+    }
 
-    try {
-      visibility = parseEnumFlag(args.visibility, '--visibility', VISIBILITIES, {
-        uppercase: true
-      })
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
+    const visibility = parseAudienceVisibility(args.visibility)
 
+    if (visibility === null) {
       return
     }
 
@@ -49,12 +47,16 @@ export default defineCommand({
       body.visibility = visibility
     }
 
+    if (rejectEmptyUpdate(body, ['name', 'description', 'visibility'])) {
+      return
+    }
+
     const client = await createClient(getClientOpts(args))
 
     try {
       const audience = await withSpinner(
-        { start: 'Updating audience...', success: 'Audience updated' },
-        () => client.put<Audience>(`/audiences/${args.id}`, body)
+        { start: 'Updating audience...' },
+        () => client.put<Audience>(apiPath`/audiences/${args.id}`, body)
       )
 
       if (isJsonOutput(args)) {

@@ -1,31 +1,17 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
+import { createClient } from '~/api/client'
+import type { PaginationResult } from '~/api/pagination'
 import {
-  assertCursorExclusive,
   paginationArgs,
   paginationQuery,
-  printPaginationInfo
-} from '~/lib/pagination'
-import { withSpinner } from '~/lib/spinner'
-import { table } from '~/lib/table'
-
-interface AudienceItem {
-  id: string
-  name: string
-  contactsCount?: number
-  createdAt: string
-}
-
-interface AudiencesResponse {
-  items: AudienceItem[]
-  total?: number
-  hasMore?: boolean
-  nextCursor?: string | null
-  prevCursor?: string | null
-}
+  rejectInvalidPagination
+} from '~/api/pagination'
+import { getClientOpts, globalArgs } from '~/args/args'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { runListCommand } from '~/command/list-command'
+import { table } from '~/output/table'
+import type { Audience } from '~/types/audience-record'
 
 export default defineCommand({
   meta: { name: 'list', description: 'List audiences' },
@@ -34,48 +20,35 @@ export default defineCommand({
     ...paginationArgs,
     search: { type: 'string', description: 'Search by name or description' }
   },
-  async run({ args }) {
-    try {
-      assertCursorExclusive(args)
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
+  async run({ args, rawArgs }) {
+    if (rejectEmptyFlags(args, ['search'])) {
+      return
+    }
 
+    if (rejectInvalidPagination(args)) {
       return
     }
 
     const client = await createClient(getClientOpts(args))
 
-    const query = paginationQuery(args)
+    const query: Record<string, string | number | boolean | undefined> = {}
 
     if (args.search) {
       query.search = args.search
     }
 
-    try {
-      const result = await withSpinner(
-        { start: 'Fetching audiences...' },
-        () => client.get<AudiencesResponse>('/audiences', query)
-      )
-
-      if (isJsonOutput(args)) {
-        json(result)
-
-        return
-      }
-
-      table(result.items, [
+    await runListCommand({
+      name: 'sevk audiences list',
+      rawArgs,
+      args,
+      loading: 'Fetching audiences...',
+      fetch: pagination => client.get<PaginationResult<Audience>>('/audiences', { ...paginationQuery(pagination), ...query }),
+      render: items => table(items, [
         { key: 'id', label: 'ID' },
-        { key: 'name', label: 'Name' },
-        { key: 'contactsCount', label: 'Contacts', format: (v: unknown) => String(v ?? '-') },
+        { key: 'name', label: 'Name', shorten: true },
+        { key: 'contactsCount', label: 'Contacts' },
         { key: 'createdAt', label: 'Created', format: (v: string) => new Date(v).toLocaleDateString() }
       ])
-      printPaginationInfo('sevk audiences list', args, result)
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
-      return
-    }
+    })
   }
 })

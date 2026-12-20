@@ -1,7 +1,7 @@
-import { runCliCommand } from './helpers/command'
 import { expect, test } from 'bun:test'
 
 import updateSecurity from '../src/commands/inbound/security/update'
+import { runCliCommand } from './helpers/command'
 
 test.each([
   ['support@inbound.example.com, hello@inbound.example.com', ['support@inbound.example.com', 'hello@inbound.example.com']],
@@ -9,7 +9,7 @@ test.each([
 ] as const)('accepted recipient option serializes %j', async (value, expected) => {
   const id = crypto.randomUUID()
   const result = await runCliCommand(updateSecurity, [
-    id, '--catch-all', 'false', `--accepted-recipients=${value}`
+    id, '--catch-all-enabled', 'false', `--accepted-recipients=${value}`
   ])
 
   expect(result.exitCode).toBe(0)

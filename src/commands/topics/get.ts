@@ -1,10 +1,11 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
 
 interface Topic {
   id: string
@@ -24,7 +25,7 @@ export default defineCommand({
     try {
       const topic = await withSpinner(
         { start: 'Fetching topic...' },
-        () => client.get<Topic>(`/topics/${args.id}`)
+        () => client.get<Topic>(apiPath`/topics/${args.id}`)
       )
 
       if (isJsonOutput(args)) {

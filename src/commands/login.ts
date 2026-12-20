@@ -1,8 +1,10 @@
 import * as p from '@clack/prompts'
 import { defineCommand } from 'citty'
 
-import { validateApiKeyAgainstApi } from '~/lib/auth-validation'
-import { DEFAULT_BASE_URL, SevkApiError, SevkClient } from '~/lib/client'
+import { validateApiKeyAgainstApi } from '~/api/auth-validation'
+import { DEFAULT_BASE_URL, SevkApiError, SevkClient } from '~/api/client'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { ignoringGlobals } from '~/args/ignored-globals'
 import {
   getConfigPath,
   getProfileBaseUrl,
@@ -10,36 +12,52 @@ import {
   storeApiKey,
   validateBaseUrl,
   validateKeyFormat
-} from '~/lib/config'
+} from '~/config/config'
+import { sevkEnv } from '~/config/sevk-env'
 import {
   error,
   info,
   isInteractive,
   json,
   shouldOutputJson,
-  success
-} from '~/lib/output'
+  success,
+  usageError
+} from '~/output/output'
+import { canPrompt } from '~/prompts/can-prompt'
 
-export default defineCommand({
+export default ignoringGlobals(['api-key'], defineCommand({
   meta: { name: 'login', description: 'Save your API key' },
   args: {
     key: { type: 'string', description: 'API key to save' },
-    profile: { type: 'string', description: 'Profile name (default: "default")' },
+    profile: { type: 'string', description: 'Profile name (default: SEVK_PROFILE, then "default")' },
     'base-url': { type: 'string', description: 'API base URL' },
     'skip-validation': { type: 'boolean', description: 'Skip API key validation' },
     json: { type: 'boolean', description: 'Output as JSON' }
   },
   async run({ args }) {
-    const profileName = args.profile || 'default'
-    let apiKey = args.key
-    let baseUrl = args['base-url'] ?? process.env.SEVK_BASE_URL ?? await getProfileBaseUrl(profileName)
+    if (rejectEmptyFlags(args, ['key'])) {
+      return
+    }
 
-    if (isInteractive() && (!apiKey || baseUrl === undefined)) {
+    const profileName = args.profile || sevkEnv('SEVK_PROFILE') || 'default'
+    let apiKey = args.key
+    let baseUrl = args['base-url'] ?? sevkEnv('SEVK_BASE_URL') ?? await getProfileBaseUrl(profileName)
+
+    const givenError = (apiKey === undefined ? null : validateKeyFormat(apiKey.trim())) ?? (baseUrl ? validateBaseUrl(baseUrl) : null)
+
+    if (givenError) {
+      error(givenError)
+      process.exitCode = 1
+
+      return
+    }
+
+    if (canPrompt() && (!apiKey || baseUrl === undefined)) {
 
       if (!apiKey) {
         const result = await p.password({
           message: 'Enter your API key',
-          validate: (v) => v ? (validateKeyFormat(v) || undefined) : 'API key is required'
+          validate: (v) => v?.trim() ? (validateKeyFormat(v) || undefined) : 'API key is required'
         })
 
         if (p.isCancel(result)) {
@@ -63,7 +81,7 @@ export default defineCommand({
           return
         }
 
-        if (result) {
+        if (result.trim()) {
           baseUrl = result
         }
       }
@@ -74,7 +92,7 @@ export default defineCommand({
     }
 
     if (!apiKey) {
-      error('API key is required. Use --key or run interactively.')
+      usageError('API key is required. Use --key or run interactively.')
       process.exitCode = 1
 
       return
@@ -112,13 +130,13 @@ export default defineCommand({
         const statusCode = err instanceof SevkApiError ? err.statusCode : undefined
 
         if (statusCode === 401) {
-          error('API key is invalid. Check your key and try again.')
+          error(shouldOutputJson(args) ? err : 'API key is invalid. Check your key and try again.')
           process.exitCode = 1
 
           return
         }
 
-        error(statusCode === 403
+        error(statusCode === 403 && !shouldOutputJson(args)
           ? 'API key is not currently usable (it may be suspended).'
           : err)
         process.exitCode = 1
@@ -146,4 +164,4 @@ export default defineCommand({
       info(`Config: ${getConfigPath()}`)
     }
   }
-})
+}))

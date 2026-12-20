@@ -1,43 +1,26 @@
 import { defineCommand } from 'citty'
-import pc from 'picocolors'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { parseEnumFlag } from '~/lib/enum-flag'
-import { error, json } from '~/lib/output'
+import { createClient } from '~/api/client'
+import type { PaginationResult } from '~/api/pagination'
 import {
-  assertCursorExclusive,
-  paginationArgs,
+  cursorPaginationArgs,
   paginationQuery,
-  printPaginationInfo
-} from '~/lib/pagination'
-import { withSpinner } from '~/lib/spinner'
-import { table } from '~/lib/table'
-
-const INBOUND_STATUSES = ['RECEIVED', 'PROCESSED', 'BOUNCED', 'BLOCKED', 'FAILED'] as const
-
-interface InboundListItem {
-  id: string
-  fromAddress: string
-  toAddress: string
-  subject?: string | null
-  status: string
-  receivedAt?: string | null
-}
-
-interface InboundListResponse {
-  items?: InboundListItem[]
-  total?: number
-  hasMore?: boolean
-  nextCursor?: string | null
-  prevCursor?: string | null
-}
+  rejectInvalidPagination
+} from '~/api/pagination'
+import { getClientOpts, globalArgs } from '~/args/args'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { parseEnumFlag } from '~/args/enum-flag'
+import { runListCommand } from '~/command/list-command'
+import { pc } from '~/output/colors'
+import { error } from '~/output/output'
+import { table } from '~/output/table'
+import { INBOUND_STATUSES, type InboundListItem } from '~/types/inbound-email'
 
 export default defineCommand({
   meta: { name: 'list', description: 'List inbound emails' },
   args: {
     ...globalArgs,
-    ...paginationArgs,
+    ...cursorPaginationArgs,
     status: { type: 'string', description: `Filter by status (${INBOUND_STATUSES.join('|')})` },
     'domain-id': { type: 'string', description: 'Filter by domain id' },
     search: { type: 'string', description: 'Search across from, to and subject' },
@@ -45,19 +28,16 @@ export default defineCommand({
     'is-spam': { type: 'boolean', description: 'Filter by spam flag (--no-is-spam for unflagged)' },
     'is-virus': { type: 'boolean', description: 'Filter by virus flag (--no-is-virus for unflagged)' }
   },
-  async run({ args }) {
-    try {
-      assertCursorExclusive(args)
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
+  async run({ args, rawArgs }) {
+    if (rejectEmptyFlags(args, ['domain-id', 'broadcast-id', 'search'])) {
       return
     }
 
-    const client = await createClient(getClientOpts(args))
+    if (rejectInvalidPagination(args)) {
+      return
+    }
 
-    const query = paginationQuery(args)
+    const query: Record<string, string | number | boolean | undefined> = {}
 
     if (args.status !== undefined) {
       try {
@@ -72,11 +52,11 @@ export default defineCommand({
       }
     }
 
-    if (args['domain-id']) {
+    if (args['domain-id'] !== undefined) {
       query.domainId = args['domain-id']
     }
 
-    if (args['broadcast-id']) {
+    if (args['broadcast-id'] !== undefined) {
       query.broadcastId = args['broadcast-id']
     }
 
@@ -92,41 +72,23 @@ export default defineCommand({
       query.isVirus = args['is-virus']
     }
 
-    try {
-      const result = await withSpinner(
-        { start: 'Fetching inbound emails...' },
-        () => client.get<InboundListResponse>('/inbound', query)
-      )
+    const client = await createClient(getClientOpts(args))
 
-      if (isJsonOutput(args)) {
-        json(result)
-
-        return
-      }
-
-      const items = result.items || []
-
-      if (items.length === 0) {
-        console.log('\n  No inbound emails found.\n')
-
-        return
-      }
-
-      table(items, [
+    await runListCommand({
+      name: 'sevk inbound list',
+      rawArgs,
+      args,
+      loading: 'Fetching inbound emails...',
+      fetch: pagination => client.get<PaginationResult<InboundListItem>>('/inbound', { ...paginationQuery(pagination), ...query }),
+      render: items => table(items, [
         { key: 'id', label: 'ID' },
-        { key: 'fromAddress', label: 'From' },
-        { key: 'toAddress', label: 'To' },
-        { key: 'subject', label: 'Subject', format: (v: string) => v || pc.dim('(no subject)') },
+        { key: 'from', label: 'From' },
+        { key: 'to', label: 'To' },
+        { key: 'subject', label: 'Subject', shorten: true, format: (v: string) => v || pc.dim('(no subject)') },
         { key: 'status', label: 'Status' },
-        { key: 'receivedAt', label: 'Received', format: (v: string) => v ? new Date(v).toLocaleString() : '-' }
-      ])
-
-      printPaginationInfo('sevk inbound list', args, result)
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
-      return
-    }
+        { key: 'receivedAt', label: 'Received', format: (v: string) => new Date(v).toLocaleString() }
+      ]),
+      empty: 'No inbound emails found.'
+    })
   }
 })

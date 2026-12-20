@@ -1,37 +1,44 @@
 import * as p from '@clack/prompts'
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, isInteractive, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
-
-interface Domain {
-  id: string
-  domain: string
-  email: string
-  region: string
-}
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { emailAnswer, rejectInvalidEmails } from '~/input/email-rules'
+import { followUpCommand } from '~/output/command-hint'
+import {
+  error,
+  json,
+  usageError
+} from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
+import { canPrompt } from '~/prompts/can-prompt'
+import { requiredAnswer } from '~/prompts/required-answer'
+import type { DomainDetail } from '~/types/domain'
 
 export default defineCommand({
   meta: { name: 'create', description: 'Add a new domain' },
   args: {
     ...globalArgs,
-    name: { type: 'string', description: 'Domain name (e.g. example.com)' },
+    domain: { type: 'string', description: 'Domain name (e.g. example.com)' },
     email: { type: 'string', description: 'Default From address (required)' },
     'sender-name': { type: 'string', description: 'Fallback sender name' },
     region: { type: 'string', description: 'AWS SES region' }
   },
   async run({ args }) {
-    let domainName = args.name
+    if (rejectEmptyFlags(args, ['domain', 'email', 'region']) || rejectInvalidEmails(args, { email: 'domainSender' })) {
+      return
+    }
+
+    let domainName = args.domain
     let email = args.email
 
-    if (!domainName && isInteractive()) {
+    if (!domainName && canPrompt()) {
       const result = await p.text({
         message: 'Domain name',
         placeholder: 'example.com',
-        validate: (v) => (!v ? 'Required' : undefined)
+        validate: requiredAnswer()
       })
 
       if (p.isCancel(result)) {
@@ -42,17 +49,17 @@ export default defineCommand({
     }
 
     if (!domainName) {
-      error('Domain name is required. Use --name.')
+      usageError('Domain name is required. Use --domain.')
       process.exitCode = 1
 
       return
     }
 
-    if (!email && isInteractive()) {
+    if (!email && canPrompt()) {
       const result = await p.text({
         message: 'Default From email',
         placeholder: `hello@${domainName}`,
-        validate: (v) => (!v ? 'Required' : undefined)
+        validate: emailAnswer('domainSender')
       })
 
       if (p.isCancel(result)) {
@@ -63,7 +70,7 @@ export default defineCommand({
     }
 
     if (!email) {
-      error('Email is required. Use --email.')
+      usageError('Email is required. Use --email.')
       process.exitCode = 1
 
       return
@@ -83,7 +90,7 @@ export default defineCommand({
     try {
       const domain = await withSpinner(
         { start: 'Creating domain...', success: 'Domain created' },
-        () => client.post<Domain>('/domains', body)
+        () => client.post<DomainDetail>('/domains', body)
       )
 
       if (isJsonOutput(args)) {
@@ -98,7 +105,7 @@ export default defineCommand({
         ])
         console.log()
         console.log('Configure your DNS records to verify this domain.')
-        console.log(`Run \`sevk domains dns-records ${domain.id}\` to see the DNS records.`)
+        console.log(`Run \`${followUpCommand('sevk domains dns-records', args, [domain.id])}\` to see the DNS records.`)
       }
     } catch (err: unknown) {
       error(err)

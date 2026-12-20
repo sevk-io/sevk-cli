@@ -13,7 +13,7 @@
         "eslint": "^9.39.5",
         "globals": "^16.4.0",
         "picocolors": "^1.1.1",
-        "sevk": "^1.1.0",
+        "sevk": "^1.2.0",
         "typescript": "^5.9.3",
         "typescript-eslint": "^8.46.2",
       },
@@ -222,7 +222,7 @@
 
     "semver": ["semver@7.8.5", "", { "bin": { "semver": "bin/semver.js" } }, "sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA=="],
 
-    "sevk": ["sevk@1.1.0", "", { "dependencies": { "prismjs": "^1.30.0" } }, "sha512-Abjm91nXu6r3StRiOBrGdXYCl1wllBKWdUtDTlGCWwtWiwTWbXP6S0ta9n+xxyWmv+uaS1Tytj0VBepsOB/xmg=="],
+    "sevk": ["sevk@1.2.0", "", { "dependencies": { "prismjs": "^1.30.0" } }, "sha512-lTHLx685SbW1LEf/FfAGj7vRzGS7ozSaWGPEQ1QbhPb/9WdWlFM+Nh13sQsekh11USxkZImQbqBMdmi3VJlTVg=="],
 
     "shebang-command": ["shebang-command@2.0.0", "", { "dependencies": { "shebang-regex": "^3.0.0" } }, "sha512-kHxr2zZpYtdmrN1qDjrrX/Z1rR1kG8Dx+gkpK1G4eXmvXswmcE1hTWBWYUzlraYw1/yZp6YuDY77YtvbN0dmDA=="],
 

@@ -1,12 +1,14 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json, success } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { error, json, success } from '~/output/output'
+import { countOf } from '~/output/plural'
+import { withSpinner } from '~/output/spinner'
 
 interface CalculateResponse {
-  count: number
+  contactsCount: number
   segmentId: string
   segmentName: string
   lastRunAt: string
@@ -24,13 +26,13 @@ export default defineCommand({
     try {
       const result = await withSpinner(
         { start: 'Calculating segment size...' },
-        () => client.get<CalculateResponse>(`/segments/${args.id}/calculate`)
+        () => client.post<CalculateResponse>(apiPath`/segments/${args.id}/calculate`)
       )
 
       if (isJsonOutput(args)) {
         json(result)
       } else {
-        success(`Segment "${result.segmentName}" contains ${result.count} contacts`)
+        success(`Segment "${result.segmentName}" contains ${countOf(result.contactsCount, 'contact')}`)
       }
     } catch (err: unknown) {
       error(err)

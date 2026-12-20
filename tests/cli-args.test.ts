@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { defineCommand } from 'citty'
 
-import { assertKnownOptions, normalizeGlobalArgs } from '../src/lib/cli-args'
-import { resolveApiKey } from '../src/lib/config'
+import { parseCommandLine } from '../src/args/cli-args'
+import { resolveApiKey } from '../src/config/config'
 
 const command = defineCommand({
   subCommands: {
@@ -30,29 +30,29 @@ describe('CLI argument boundary', () => {
       .rejects.toThrow('Invalid --api-key')
   })
 
-  test('moves separated and equals-form global flags behind the command path', () => {
-    expect(normalizeGlobalArgs([
+  test('reads separated and equals-form global flags into one argv after the command path', () => {
+    expect(parseCommandLine(command, 'sevk', [
       '--api-key', 'sevk_test', '--profile=ci', 'domains', 'update', 'domain-1',
       '--base-url', 'https://api.example', '--json'
-    ])).toEqual([
-      'domains', 'update', 'domain-1',
-      '--api-key=sevk_test', '--profile=ci', '--base-url=https://api.example', '--json'
+    ]).argv).toEqual([
+      'domains', 'update',
+      '--api-key=sevk_test', '--profile=ci', '--base-url=https://api.example', '--json',
+      '--', 'domain-1'
     ])
   })
 
   test('accepts only options declared by the selected leaf command', () => {
-    const valid = normalizeGlobalArgs([
+    expect(parseCommandLine(command, 'sevk', [
       'domains', 'update', 'domain-1', '--open-tracking', 'false', '--api-key', 'key'
-    ])
-    expect(() => assertKnownOptions(command, valid)).not.toThrow()
+    ]).argv).toEqual(['domains', 'update', '--no-open-tracking', '--api-key=key', '--', 'domain-1'])
 
-    expect(() => assertKnownOptions(command, [
+    expect(() => parseCommandLine(command, 'sevk', [
       'domains', 'update', 'domain-1', '--open-trakcing', 'false'
     ])).toThrow('Unknown option: --open-trakcing')
   })
 
   test('rejects missing global string values instead of corrupting dispatch', () => {
-    expect(() => normalizeGlobalArgs(['--api-key', '--json', 'domains']))
+    expect(() => parseCommandLine(command, 'sevk', ['--api-key', '--json', 'domains']))
       .toThrow('--api-key requires a value')
   })
 })

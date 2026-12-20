@@ -1,15 +1,19 @@
 import * as p from '@clack/prompts'
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { reportMissingFlags } from '~/args/missing-flags'
 import {
   error,
-  isInteractive,
   json,
   success
-} from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
+} from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { canPrompt } from '~/prompts/can-prompt'
+import { requiredAnswer } from '~/prompts/required-answer'
 
 interface MutationResponse {
   id: string
@@ -23,13 +27,19 @@ export default defineCommand({
     'scheduled-at': { type: 'string', description: 'New RFC 3339 delivery time, up to 30 days ahead' }
   },
   async run({ args }) {
+    if (rejectEmptyFlags(args, ['scheduled-at'])) {
+      return
+    }
+
+    const path = apiPath`/emails/${args.id}`
+
     let scheduledAt = args['scheduled-at']
 
-    if (!scheduledAt && isInteractive()) {
+    if (!scheduledAt && canPrompt()) {
       const result = await p.text({
         message: 'New delivery time',
-        placeholder: '2026-09-03T10:00:00Z',
-        validate: value => (!value ? 'Required' : undefined)
+        placeholder: `${new Date(Date.now() + 86_400_000).toISOString().slice(0, 19)}Z`,
+        validate: requiredAnswer()
       })
 
       if (p.isCancel(result)) {
@@ -40,8 +50,7 @@ export default defineCommand({
     }
 
     if (!scheduledAt) {
-      error('Missing required field: --scheduled-at')
-      process.exitCode = 1
+      reportMissingFlags({ 'scheduled-at': scheduledAt })
 
       return
     }
@@ -50,8 +59,8 @@ export default defineCommand({
 
     try {
       const result = await withSpinner(
-        { start: 'Rescheduling email...', success: 'Email rescheduled' },
-        () => client.patch<MutationResponse>(`/emails/${args.id}`, { scheduledAt })
+        { start: 'Rescheduling email...' },
+        () => client.put<MutationResponse>(path, { scheduledAt })
       )
 
       if (isJsonOutput(args)) json(result)

@@ -10,27 +10,27 @@ Copyright (c) Nate Moore
 citty 0.1.6
 Copyright (c) Pooya Parsa <pooya@pi0.io>
 Includes parser code based on mri:
-Copyright (c) Luke Edwards <luke.edwards05@gmail.com>
+Copyright (c) Luke Edwards luke.edwards05@gmail.com (lukeed.com)
 
 consola 3.4.2
 Copyright (c) Pooya Parsa <pooya@pi0.io>
 Includes prompt support based on clack:
 Copyright (c) Nate Moore
 Includes color support based on colorette:
-Copyright (c) Jorge Bucaran <https://jorgebucaran.com>
+Copyright © Jorge Bucaran <https://jorgebucaran.com>
 
 fast-string-width 3.0.2 and fast-string-truncated-width 3.0.3
 Copyright (c) 2024-present Fabio Spampinato
 
 fast-wrap-ansi 0.2.2
 Copyright (c) 2025 James Garbutt
-Copyright (c) Sindre Sorhus <sindresorhus@gmail.com>
+Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
 
 sisteransi 1.0.5
 Copyright (c) 2018 Terkel Gjervig Nielsen
 
 prismjs 1.30.0
-Copyright (c) Microsoft Corporation
+Copyright (c) 2012 Lea Verou
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

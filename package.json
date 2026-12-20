@@ -1,7 +1,7 @@
 {
   "name": "sevk-cli",
-  "version": "1.1.0",
-  "description": "Command-line interface for the Sevk email platform",
+  "version": "1.2.0",
+  "description": "Command-line interface for the sevk email platform",
   "type": "module",
   "license": "MIT",
   "author": "Sevk <dev@sevk.io>",
@@ -44,7 +44,7 @@
     "picocolors": "^1.1.1",
     "@types/bun": "1.4.2",
     "typescript": "^5.9.3",
-    "sevk": "^1.1.0",
+    "sevk": "^1.2.0",
     "eslint": "^9.39.5",
     "globals": "^16.4.0",
     "@eslint/js": "^9.38.0",

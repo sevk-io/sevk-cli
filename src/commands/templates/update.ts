@@ -1,19 +1,16 @@
-import { readFile } from 'node:fs/promises'
-
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { parseEnumFlag } from '~/lib/enum-flag'
-import { error, json, success } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-
-interface Template {
-  id: string
-  title: string
-}
-
-const TEMPLATE_STYLES = ['HTML', 'MARKUP'] as const
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { rejectConflictingFlags } from '~/args/conflicting-flags'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { parseEnumFlag } from '~/args/enum-flag'
+import { rejectEmptyUpdate } from '~/args/no-fields'
+import { readNonEmptyTextFile } from '~/input/text-file'
+import { error, json, success } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { type Template, TEMPLATE_STYLES } from '~/types/template-record'
 
 export default defineCommand({
   meta: { name: 'update', description: 'Update a template' },
@@ -26,7 +23,14 @@ export default defineCommand({
     style: { type: 'string', description: 'Template style: HTML or MARKUP' }
   },
   async run({ args }) {
-    const client = await createClient(getClientOpts(args))
+    if (rejectEmptyFlags(args, ['title', 'content', 'content-file'])) {
+      return
+    }
+
+    if (rejectConflictingFlags(args, ['content', 'content-file'])) {
+      return
+    }
+
     const body: Record<string, string> = {}
 
     if (args.title !== undefined) {
@@ -51,20 +55,25 @@ export default defineCommand({
     }
 
     if (args['content-file'] !== undefined) {
-      try {
-        body.content = await readFile(args['content-file'], 'utf-8')
-      } catch {
-        error(`Cannot read file: ${args['content-file']}`)
-        process.exitCode = 1
+      const fileContent = await readNonEmptyTextFile('--content-file', args['content-file'])
 
+      if (fileContent === undefined) {
         return
       }
+
+      body.content = fileContent
     }
+
+    if (rejectEmptyUpdate(body, ['title', 'content', 'content-file', 'style'])) {
+      return
+    }
+
+    const client = await createClient(getClientOpts(args))
 
     try {
       const template = await withSpinner(
-        { start: 'Updating template...', success: 'Template updated' },
-        () => client.put<Template>(`/templates/${args.id}`, body)
+        { start: 'Updating template...' },
+        () => client.put<Template>(apiPath`/templates/${args.id}`, body)
       )
 
       if (isJsonOutput(args)) {

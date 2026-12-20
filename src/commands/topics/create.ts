@@ -1,15 +1,18 @@
 import * as p from '@clack/prompts'
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { rejectEmptyFlags } from '~/args/empty-flag'
 import {
   error,
-  isInteractive,
   json,
-  success
-} from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
+  success,
+  usageError
+} from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { canPrompt } from '~/prompts/can-prompt'
+import { requiredAnswer } from '~/prompts/required-answer'
 
 interface Topic {
   id: string
@@ -24,10 +27,14 @@ export default defineCommand({
     description: { type: 'string', description: 'Topic description' }
   },
   async run({ args }) {
+    if (rejectEmptyFlags(args, ['audience-id', 'name'])) {
+      return
+    }
+
     let name = args.name
 
-    if (!name && isInteractive()) {
-      const result = await p.text({ message: 'Topic name', validate: (v) => (!v ? 'Required' : undefined) })
+    if (!name && canPrompt()) {
+      const result = await p.text({ message: 'Topic name', validate: requiredAnswer() })
 
       if (p.isCancel(result)) {
         return
@@ -37,14 +44,17 @@ export default defineCommand({
     }
 
     if (!name) {
-      error('Name is required. Use --name.')
+      usageError('Name is required. Use --name.')
       process.exitCode = 1
 
       return
     }
 
     const client = await createClient(getClientOpts(args))
-    const body: Record<string, string | number | boolean | undefined> = { name }
+    const body: Record<string, string | number | boolean | undefined> = {
+      audienceId: args['audience-id'],
+      name
+    }
 
     if (args.description !== undefined) {
       body.description = args.description
@@ -52,8 +62,8 @@ export default defineCommand({
 
     try {
       const topic = await withSpinner(
-        { start: 'Creating topic...', success: 'Topic created' },
-        () => client.post<Topic>(`/audiences/${args['audience-id']}/topics`, body)
+        { start: 'Creating topic...' },
+        () => client.post<Topic>('/topics', body)
       )
 
       if (isJsonOutput(args)) {

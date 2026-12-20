@@ -1,48 +1,14 @@
 import { defineCommand } from 'citty'
-import pc from 'picocolors'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue, table } from '~/lib/table'
-
-interface InboundAttachment {
-  id: string
-  filename?: string | null
-  mimeType?: string | null
-  size?: number | null
-}
-
-interface InboundReplyToEmail {
-  id: string
-  subject?: string | null
-  to?: string | null
-}
-
-interface InboundReplyToBroadcast {
-  id: string
-  name?: string | null
-}
-
-interface InboundEmail {
-  id: string
-  messageId?: string | null
-  fromAddress: string
-  toAddress: string
-  subject?: string | null
-  status: string
-  isSpam?: boolean | null
-  isVirus?: boolean | null
-  spamScore?: number | null
-  rawSize?: number | null
-  domainId?: string | null
-  receivedAt?: string | null
-  createdAt?: string | null
-  attachments?: InboundAttachment[]
-  replyToEmail?: InboundReplyToEmail | null
-  replyToBroadcast?: InboundReplyToBroadcast | null
-}
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { pc } from '~/output/colors'
+import { error, json } from '~/output/output'
+import { countOf } from '~/output/plural'
+import { withSpinner } from '~/output/spinner'
+import { keyValue, table } from '~/output/table'
+import type { InboundEmail } from '~/types/inbound-email'
 
 export default defineCommand({
   meta: { name: 'get', description: 'Get an inbound email' },
@@ -56,7 +22,7 @@ export default defineCommand({
     try {
       const inbound = await withSpinner(
         { start: 'Fetching inbound email...' },
-        () => client.get<InboundEmail>(`/inbound/${args.id}`)
+        () => client.get<InboundEmail>(apiPath`/inbound/${args.id}`)
       )
 
       if (isJsonOutput(args)) {
@@ -65,35 +31,34 @@ export default defineCommand({
         return
       }
 
-      const fmtDate = (v: string | null | undefined) => v ? new Date(v).toLocaleString() : '-'
-
-      console.log()
+            console.log()
       keyValue([
         ['ID', inbound.id],
         ['Message ID', inbound.messageId || '-'],
-        ['From', inbound.fromAddress],
-        ['To', inbound.toAddress],
+        ['From', inbound.from],
+        ['To', inbound.to],
+        ['CC', inbound.cc.join(', ') || '-'],
         ['Subject', inbound.subject || pc.dim('(no subject)')],
         ['Status', inbound.status],
         ['Spam', inbound.isSpam ? pc.red('Yes') : pc.green('No')],
         ['Virus', inbound.isVirus ? pc.red('Yes') : pc.green('No')],
-        ['Spam score', inbound.spamScore !== null && inbound.spamScore !== undefined ? String(inbound.spamScore) : '-'],
-        ['Size', inbound.rawSize ? `${inbound.rawSize} bytes` : '-'],
+        ['Spam score', inbound.spamScore === null ? '-' : String(inbound.spamScore)],
+        ['Size', countOf(inbound.rawSize, 'byte')],
         ['Domain ID', inbound.domainId || '-'],
-        ['Received', fmtDate(inbound.receivedAt)],
-        ['Created', fmtDate(inbound.createdAt)]
+        ['Received', new Date(inbound.receivedAt).toLocaleString()],
+        ['Created', new Date(inbound.createdAt).toLocaleString()]
       ])
 
-      const attachments = inbound.attachments || []
+      const { attachments } = inbound
 
       if (attachments.length > 0) {
         console.log()
         console.log(pc.bold('Attachments'))
         table(attachments, [
           { key: 'id', label: 'ID' },
-          { key: 'filename', label: 'Filename', format: (v: string) => v || '-' },
-          { key: 'mimeType', label: 'Type', format: (v: string) => v || '-' },
-          { key: 'size', label: 'Size', format: (v: number) => v ? `${v} bytes` : '-' }
+          { key: 'filename', label: 'Filename', shorten: true },
+          { key: 'contentType', label: 'Type' },
+          { key: 'size', label: 'Size', format: (v: number) => countOf(v, 'byte') }
         ])
       }
 
@@ -112,7 +77,7 @@ export default defineCommand({
         console.log(pc.bold('Reply to broadcast'))
         keyValue([
           ['ID', inbound.replyToBroadcast.id],
-          ['Name', inbound.replyToBroadcast.name || '-']
+          ['Name', inbound.replyToBroadcast.name]
         ])
       }
 

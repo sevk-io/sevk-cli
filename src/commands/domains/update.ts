@@ -1,19 +1,17 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
-
-interface Domain {
-  id: string
-  domain: string
-  email?: string | null
-  senderName?: string | null
-  clickTracking?: boolean
-  openTracking?: boolean
-}
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { parseBooleanFlag } from '~/args/boolean-flag'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { parseEnumFlag } from '~/args/enum-flag'
+import { rejectEmptyUpdate } from '~/args/no-fields'
+import { rejectInvalidEmails } from '~/input/email-rules'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
+import { type DomainDetail, TLS_POLICIES } from '~/types/domain'
 
 export default defineCommand({
   meta: { name: 'update', description: 'Update a domain' },
@@ -26,10 +24,13 @@ export default defineCommand({
     'open-tracking': { type: 'boolean', description: 'Enable open tracking' },
     'tls-policy': { type: 'string', description: 'TLS policy: OPTIONAL or REQUIRE' },
     'inbound-enabled': { type: 'string', description: 'Enable inbound on this domain: true or false' },
-    'inbound-prefix': { type: 'string', description: 'Inbound subdomain prefix; empty string uses the domain directly (mail is reserved)' }
+    'inbound-prefix': { type: 'string', description: 'Inbound subdomain label; empty string receives on the domain directly. Receiving hostnames matching em<number>.mail.<domain> are reserved for bounce handling' }
   },
   async run({ args }) {
-    const client = await createClient(getClientOpts(args))
+    if (rejectEmptyFlags(args, ['email']) || rejectInvalidEmails(args, { email: 'domainSender' })) {
+      return
+    }
+
     const body: Record<string, string | boolean> = {}
 
     if (args['inbound-prefix'] !== undefined) {
@@ -44,44 +45,58 @@ export default defineCommand({
       body.senderName = String(args['sender-name'])
     }
 
-    if (args['click-tracking'] !== undefined) {
-      body.clickTracking = Boolean(args['click-tracking'])
+    const clickTracking = args['click-tracking']
+
+    if (clickTracking !== undefined) {
+      body.clickTracking = clickTracking
     }
 
-    if (args['open-tracking'] !== undefined) {
-      body.openTracking = Boolean(args['open-tracking'])
+    const openTracking = args['open-tracking']
+
+    if (openTracking !== undefined) {
+      body.openTracking = openTracking
     }
 
     if (args['tls-policy'] !== undefined) {
-      const v = String(args['tls-policy']).toUpperCase()
-
-      if (v !== 'OPTIONAL' && v !== 'REQUIRE') {
-        error('Invalid --tls-policy. Use OPTIONAL or REQUIRE.')
+      try {
+        body.tlsPolicy = parseEnumFlag(args['tls-policy'], '--tls-policy', TLS_POLICIES, { uppercase: true })
+      } catch (err: unknown) {
+        error(err)
         process.exitCode = 1
 
         return
       }
-
-      body.tlsPolicy = v
     }
 
     if (args['inbound-enabled'] !== undefined) {
-      const raw = String(args['inbound-enabled']).toLowerCase()
-
-      if (raw !== 'true' && raw !== 'false' && raw !== '1' && raw !== '0') {
-        error('Invalid --inbound-enabled. Use true or false.')
+      try {
+        body.inboundEnabled = parseBooleanFlag(args['inbound-enabled'], '--inbound-enabled')
+      } catch (err: unknown) {
+        error(err)
         process.exitCode = 1
 
         return
       }
-
-      body.inboundEnabled = raw === 'true' || raw === '1'
     }
+
+    if (rejectEmptyUpdate(body, [
+      'email',
+      'sender-name',
+      'click-tracking',
+      'open-tracking',
+      'tls-policy',
+      'inbound-enabled',
+      'inbound-prefix'
+    ])) {
+      return
+    }
+
+    const client = await createClient(getClientOpts(args))
 
     try {
       const result = await withSpinner(
         { start: 'Updating domain...', success: 'Domain updated' },
-        () => client.put<Domain>(`/domains/${args.id}`, body)
+        () => client.put<DomainDetail>(apiPath`/domains/${args.id}`, body)
       )
 
       const domain = result
@@ -93,7 +108,7 @@ export default defineCommand({
         keyValue([
           ['ID', domain.id],
           ['Domain', domain.domain],
-          ['Email', domain.email || '-'],
+          ['Email', domain.email],
           ['Sender Name', domain.senderName || '-'],
           ['Click Tracking', domain.clickTracking ? 'enabled' : 'disabled'],
           ['Open Tracking', domain.openTracking ? 'enabled' : 'disabled']

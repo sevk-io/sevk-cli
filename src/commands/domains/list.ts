@@ -1,37 +1,17 @@
 import { defineCommand } from 'citty'
-import pc from 'picocolors'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, isMenuMode, json } from '~/lib/output'
-import type { PaginationRequest } from '~/lib/pagination'
+import { createClient } from '~/api/client'
+import type { PaginationRequest, PaginationResult } from '~/api/pagination'
 import {
-  assertCursorExclusive,
-  interactivePaginate,
   paginationArgs,
   paginationQuery,
-  printPaginationInfo
-} from '~/lib/pagination'
-import { withSpinner } from '~/lib/spinner'
-import { table } from '~/lib/table'
-
-interface Domain {
-  id: string
-  domain: string
-  verified?: boolean
-  verificationToken?: string
-  region: string
-  createdAt: string
-}
-
-interface ListResponse {
-  items: Domain[]
-  total?: number
-  totalPages?: number
-  hasMore?: boolean
-  nextCursor?: string | null
-  prevCursor?: string | null
-}
+  rejectInvalidPagination
+} from '~/api/pagination'
+import { getClientOpts, globalArgs } from '~/args/args'
+import { runListCommand } from '~/command/list-command'
+import { pc } from '~/output/colors'
+import { table } from '~/output/table'
+import type { Domain } from '~/types/domain'
 
 export const buildDomainsListQuery = (
   pagination: PaginationRequest,
@@ -59,15 +39,10 @@ export default defineCommand({
   args: {
     ...globalArgs,
     ...paginationArgs,
-    verified: { type: 'boolean', description: 'Show only DKIM-verified domains' }
+    verified: { type: 'boolean', description: 'Show only domains that passed full outbound verification' }
   },
-  async run({ args }) {
-    try {
-      assertCursorExclusive(args)
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
+  async run({ args, rawArgs }) {
+    if (rejectInvalidPagination(args)) {
       return
     }
 
@@ -76,41 +51,13 @@ export default defineCommand({
     const buildQuery = (pagination: PaginationRequest) =>
       buildDomainsListQuery(pagination, args.verified)
 
-    try {
-      if (isJsonOutput(args)) {
-        const result = await withSpinner(
-          { start: 'Fetching domains...' },
-          () => client.get<ListResponse>('/domains', buildQuery(args))
-        )
-
-        json(result)
-
-        return
-      }
-
-      if (isMenuMode()) {
-        await interactivePaginate<Domain>({
-          fetch: pagination => client.get<ListResponse>('/domains', buildQuery(pagination)),
-          render: items => table(items, columns),
-          limit: Number(args.limit || 20),
-          args
-        })
-
-        return
-      }
-
-      const result = await withSpinner(
-        { start: 'Fetching domains...' },
-        () => client.get<ListResponse>('/domains', buildQuery(args))
-      )
-
-      table(result.items, columns)
-      printPaginationInfo('sevk domains list', args, result)
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
-      return
-    }
+    await runListCommand({
+      name: 'sevk domains list',
+      rawArgs,
+      args,
+      loading: 'Fetching domains...',
+      fetch: pagination => client.get<PaginationResult<Domain>>('/domains', buildQuery(pagination)),
+      render: items => table(items, columns)
+    })
   }
 })

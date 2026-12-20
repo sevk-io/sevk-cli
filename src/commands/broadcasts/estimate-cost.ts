@@ -1,22 +1,12 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
-
-interface CostEstimate {
-  contactCount?: number | null
-  emailPrice?: number | null
-  freeEmailsAvailable?: number | null
-  freeEmailsToUse?: number | null
-  paidEmailsCount?: number | null
-  estimatedCost?: number | null
-  currentBalance?: number | null
-  hasSufficientBalance?: boolean | null
-  shortfall?: number | null
-}
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
+import type { BroadcastCostEstimate } from '~/types/broadcast'
 
 export default defineCommand({
   meta: { name: 'estimate-cost', description: 'Estimate broadcast sending cost' },
@@ -30,7 +20,7 @@ export default defineCommand({
     try {
       const data = await withSpinner(
         { start: 'Estimating cost...' },
-        () => client.get<CostEstimate>(`/broadcasts/${args.id}/estimate-cost`)
+        () => client.get<BroadcastCostEstimate>(apiPath`/broadcasts/${args.id}/estimate-cost`)
       )
 
       if (isJsonOutput(args)) {
@@ -38,26 +28,19 @@ export default defineCommand({
       } else {
         console.log()
         keyValue([
-          ['Contacts', String(data.contactCount ?? '-')],
-          ['Email Price', data.emailPrice != null ? `$${Number(data.emailPrice).toFixed(6)}` : '-'],
-          ['Free Emails Available', String(data.freeEmailsAvailable ?? '-')],
-          ['Free Emails to Use', String(data.freeEmailsToUse ?? '-')],
-          ['Paid Emails', String(data.paidEmailsCount ?? '-')],
-          ['Estimated Cost', data.estimatedCost != null ? `$${Number(data.estimatedCost).toFixed(4)}` : '-'],
-          ['Current Balance', data.currentBalance != null ? `$${Number(data.currentBalance).toFixed(4)}` : '-'],
-          ['Sufficient Balance', data.hasSufficientBalance != null ? (data.hasSufficientBalance ? 'Yes' : 'No') : '-'],
-          ...(data.shortfall != null && data.shortfall > 0 ? [['Shortfall', `$${Number(data.shortfall).toFixed(4)}`] as [string, string]] : [])
+          ['Recipients', String(data.recipientCount)],
+          ['Email Price', `$${data.emailPrice}`],
+          ['Free Emails Available', String(data.availableFreeEmailsCount)],
+          ['Free Emails to Use', String(data.freeEmailsCount)],
+          ['Paid Emails', String(data.paidEmailsCount)],
+          ['Estimated Cost', `$${data.estimatedCost}`],
+          ['Current Balance', `$${data.currentBalance}`],
+          ['Sufficient Balance', data.hasSufficientBalance ? 'Yes' : 'No'],
+          ...(Number(data.shortfall) > 0 ? [['Shortfall', `$${data.shortfall}`] as [string, string]] : [])
         ])
         console.log()
       }
     } catch (err: unknown) {
-      if ((err as { statusCode?: number })?.statusCode === 404) {
-        error('Cost estimation is not available on this server. Use `sevk broadcasts status` for recipient counts instead.')
-        process.exitCode = 1
-
-        return
-      }
-
       error(err)
       process.exitCode = 1
 

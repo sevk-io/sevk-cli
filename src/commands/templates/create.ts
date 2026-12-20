@@ -1,25 +1,22 @@
-import { readFile } from 'node:fs/promises'
-
 import * as p from '@clack/prompts'
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { parseEnumFlag } from '~/lib/enum-flag'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { rejectConflictingFlags } from '~/args/conflicting-flags'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { parseEnumFlag } from '~/args/enum-flag'
+import { readNonEmptyTextFile } from '~/input/text-file'
 import {
   error,
-  isInteractive,
   json,
-  success
-} from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-
-interface Template {
-  id: string
-  title: string
-}
-
-const TEMPLATE_STYLES = ['HTML', 'MARKUP'] as const
+  success,
+  usageError
+} from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { canPrompt } from '~/prompts/can-prompt'
+import { requiredAnswer } from '~/prompts/required-answer'
+import { type Template, TEMPLATE_STYLES } from '~/types/template-record'
 
 export default defineCommand({
   meta: { name: 'create', description: 'Create a template' },
@@ -31,23 +28,37 @@ export default defineCommand({
     style: { type: 'string', description: 'Template style: HTML or MARKUP (default: MARKUP)' }
   },
   async run({ args }) {
-    let { title, style } = args
+    if (rejectEmptyFlags(args, ['content-file', 'title', 'content']) || rejectConflictingFlags(args, ['content', 'content-file'])) {
+      return
+    }
+
+    let parsedStyle: typeof TEMPLATE_STYLES[number] | undefined
+
+    try {
+      parsedStyle = parseEnumFlag(args.style, '--style', TEMPLATE_STYLES, { uppercase: true })
+    } catch (err: unknown) {
+      error(err)
+      process.exitCode = 1
+
+      return
+    }
+
+    let title = args.title
     let content = args.content
 
     if (args['content-file']) {
-      try {
-        content = await readFile(args['content-file'], 'utf-8')
-      } catch {
-        error(`Cannot read file: ${args['content-file']}`)
-        process.exitCode = 1
+      const fileContent = await readNonEmptyTextFile('--content-file', args['content-file'])
 
+      if (fileContent === undefined) {
         return
       }
+
+      content = fileContent
     }
 
-    if (isInteractive()) {
+    if (canPrompt()) {
       if (!title) {
-        const result = await p.text({ message: 'Template title', validate: (v) => (!v ? 'Required' : undefined) })
+        const result = await p.text({ message: 'Template title', validate: requiredAnswer() })
 
         if (p.isCancel(result)) {
           return
@@ -56,7 +67,7 @@ export default defineCommand({
         title = result
       }
 
-      if (!style) {
+      if (!parsedStyle) {
         const result = await p.select({
           message: 'Style',
           options: [
@@ -69,14 +80,14 @@ export default defineCommand({
           return
         }
 
-        style = result as string
+        parsedStyle = result as typeof TEMPLATE_STYLES[number]
       }
 
       if (!content) {
         const result = await p.text({
           message: 'Content',
-          placeholder: style === 'MARKUP' ? '<section><heading>Hello</heading></section>' : '<h1>Hello</h1>',
-          validate: (v) => (!v || v.length < 2 ? 'Content must be at least 2 characters' : undefined)
+          placeholder: parsedStyle === 'MARKUP' ? '<section><heading>Hello</heading></section>' : '<h1>Hello</h1>',
+          validate: requiredAnswer(2)
         })
 
         if (p.isCancel(result)) {
@@ -88,28 +99,14 @@ export default defineCommand({
     }
 
     if (!title) {
-      error('Title is required. Use --title.')
+      usageError('Title is required. Use --title.')
       process.exitCode = 1
 
       return
     }
 
     if (!content) {
-      error('Content is required. Use --content or --content-file.')
-      process.exitCode = 1
-
-      return
-    }
-
-    let parsedStyle: typeof TEMPLATE_STYLES[number]
-
-    try {
-      parsedStyle = parseEnumFlag(style, '--style', TEMPLATE_STYLES, {
-        defaultValue: 'MARKUP',
-        uppercase: true
-      })
-    } catch (err: unknown) {
-      error(err)
+      usageError('Content is required. Use --content or --content-file.')
       process.exitCode = 1
 
       return
@@ -118,11 +115,11 @@ export default defineCommand({
     const client = await createClient(getClientOpts(args))
     const body: Record<string, string> = { title, content }
 
-    body.style = parsedStyle
+    body.style = parsedStyle ?? 'MARKUP'
 
     try {
       const template = await withSpinner(
-        { start: 'Creating template...', success: 'Template created' },
+        { start: 'Creating template...' },
         () => client.post<Template>('/templates', body)
       )
 

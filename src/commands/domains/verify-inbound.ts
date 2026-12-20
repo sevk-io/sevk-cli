@@ -1,21 +1,18 @@
 import { defineCommand } from 'citty'
-import pc from 'picocolors'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json, success } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue, table } from '~/lib/table'
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { pc } from '~/output/colors'
+import { error, json, success } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue, table } from '~/output/table'
+import type { InboundVerification } from '~/types/domain'
 
-interface Domain {
-  domain: string
-  inboundVerified?: boolean
-  inboundExpectedTarget?: string | null
-  inboundMxResolved?: { exchange: string, priority: number }[]
-}
+const hostname = (value: string): string => value.toLowerCase().replace(/\.$/, '')
 
 export default defineCommand({
-  meta: { name: 'verify-inbound', description: 'Check inbound MX records and mark the domain as inbound-verified if they match' },
+  meta: { name: 'verify-inbound', description: 'Check the inbound MX record and the _sevk-challenge ownership TXT, and mark the domain inbound-verified when both match' },
   args: {
     ...globalArgs,
     id: { type: 'positional', description: 'Domain ID', required: true }
@@ -25,8 +22,8 @@ export default defineCommand({
 
     try {
       const domain = await withSpinner(
-        { start: 'Checking inbound MX records...' },
-        () => client.post<Domain>(`/domains/${args.id}/inbound/verify`)
+        { start: 'Checking inbound DNS records...' },
+        () => client.post<InboundVerification>(apiPath`/domains/${args.id}/inbound/verify`)
       )
 
       if (!domain.inboundVerified) {
@@ -39,10 +36,8 @@ export default defineCommand({
         return
       }
 
-      const resolved: Array<{ exchange: string, priority: number }> = Array.isArray(domain.inboundMxResolved)
-        ? domain.inboundMxResolved
-        : []
-      const expected: string = domain.inboundExpectedTarget || '-'
+      const resolved = domain.inboundMxResolved
+      const expected = domain.inboundExpectedTarget || '-'
 
       console.log()
       keyValue([
@@ -66,10 +61,12 @@ export default defineCommand({
 
       if (domain.inboundVerified) {
         success(`Domain ${pc.bold(domain.domain)} is inbound-verified`)
-      } else {
+      } else if (domain.inboundExpectedTarget && !resolved.some(r => hostname(r.exchange) === hostname(expected))) {
         const foundTargets = resolved.map(r => r.exchange).join(', ') || 'none'
 
         error(`MX mismatch. Expected: ${expected}. Found: ${foundTargets}`)
+      } else {
+        error(`Inbound verification is not complete. Publish the MX record pointing to ${domain.inboundExpectedTarget || 'the sevk inbound MX hostname'} and the _sevk-challenge TXT record matching verificationToken, then retry.`)
       }
     } catch (err: unknown) {
       error(err)

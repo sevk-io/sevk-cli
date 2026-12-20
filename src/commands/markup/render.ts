@@ -1,14 +1,20 @@
-import { spawn } from 'node:child_process'
-import { readFile, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 
 import * as p from '@clack/prompts'
 import { render } from 'sevk'
 import { defineCommand } from 'citty'
-import pc from 'picocolors'
 
-import { error, isInteractive } from '~/lib/output'
+import { rejectEmptyFlags, rejectEmptyOperand } from '~/args/empty-flag'
+import { ignoringGlobals } from '~/args/ignored-globals'
+import { readNonEmptyTextFile } from '~/input/text-file'
+import { decodeUtf8 } from '~/input/utf8'
+import { copyToClipboard } from '~/output/clipboard'
+import { pc } from '~/output/colors'
+import { error, usageError } from '~/output/output'
+import { canPrompt } from '~/prompts/can-prompt'
+import { requiredAnswer } from '~/prompts/required-answer'
 
-export default defineCommand({
+export default ignoringGlobals(['api-key', 'base-url', 'profile'], defineCommand({
   meta: { name: 'render', description: 'Render sevk markup to HTML' },
   args: {
     file: { type: 'positional', description: 'Markup file to render', required: false },
@@ -17,20 +23,23 @@ export default defineCommand({
     copy: { type: 'boolean', alias: 'c', description: 'Copy output to clipboard' }
   },
   async run({ args }) {
+    if (rejectEmptyFlags(args, ['markup', 'output']) || rejectEmptyOperand(args.file, 'File')) {
+      return
+    }
+
     let markup: string
 
     if (args.markup) {
       markup = args.markup
     } else if (args.file) {
-      try {
-        markup = await readFile(args.file, 'utf-8')
-      } catch {
-        error(`File not found: ${args.file}`)
-        process.exitCode = 1
+      const content = await readNonEmptyTextFile('Markup file', args.file)
 
+      if (content === undefined) {
         return
       }
-    } else if (isInteractive()) {
+
+      markup = content
+    } else if (canPrompt()) {
       const source = await p.select({
         message: 'Input source',
         options: [
@@ -47,26 +56,25 @@ export default defineCommand({
         const filePath = await p.text({
           message: 'File path',
           placeholder: 'template.sevk',
-          validate: (v) => (!v ? 'Required' : undefined)
+          validate: requiredAnswer()
         })
 
         if (p.isCancel(filePath)) {
           return
         }
 
-        try {
-          markup = await readFile(filePath, 'utf-8')
-        } catch {
-          error(`File not found: ${filePath}`)
-          process.exitCode = 1
+        const content = await readNonEmptyTextFile('Markup file', filePath)
 
+        if (content === undefined) {
           return
         }
+
+        markup = content
       } else {
         const content = await p.text({
           message: 'sevk markup',
           placeholder: '<section><heading>Hello</heading></section>',
-          validate: (v) => (!v ? 'Required' : undefined)
+          validate: requiredAnswer()
         })
 
         if (p.isCancel(content)) {
@@ -78,14 +86,23 @@ export default defineCommand({
     } else {
       const chunks: Buffer[] = []
 
-      for await (const chunk of process.stdin) {
-        chunks.push(chunk)
+      if (process.stdin.isTTY !== true) {
+        for await (const chunk of process.stdin) {
+          chunks.push(chunk)
+        }
       }
 
-      markup = Buffer.concat(chunks).toString('utf-8')
+      try {
+        markup = decodeUtf8(Buffer.concat(chunks), 'stdin')
+      } catch (err: unknown) {
+        error(err)
+        process.exitCode = 1
+
+        return
+      }
 
       if (!markup.trim()) {
-        error('No input. Provide a file, --markup, or pipe via stdin.')
+        usageError('No input. Provide a file, --markup, or pipe via stdin.')
         process.exitCode = 1
 
         return
@@ -102,7 +119,7 @@ export default defineCommand({
       if (args.copy) {
         await copyToClipboard(html)
         console.log(`${pc.green('✔')} Copied to clipboard`)
-      } else if (!args.output && isInteractive()) {
+      } else if (!args.output && canPrompt()) {
         const output = await p.select({
           message: 'Output',
           options: [
@@ -123,7 +140,7 @@ export default defineCommand({
           const outPath = await p.text({
             message: 'Output file',
             placeholder: 'output.html',
-            validate: (v) => (!v ? 'Required' : undefined)
+            validate: requiredAnswer()
           })
 
           if (p.isCancel(outPath)) {
@@ -149,21 +166,4 @@ export default defineCommand({
       return
     }
   }
-})
-
-const copyToClipboard = (text: string): Promise<void> => {
-  const cmd = process.platform === 'win32'
-    ? { bin: 'clip', args: [] as string[] }
-    : process.platform === 'darwin'
-      ? { bin: 'pbcopy', args: [] as string[] }
-      : { bin: 'xclip', args: ['-selection', 'clipboard'] }
-
-  return new Promise((resolve, reject) => {
-    const proc = spawn(cmd.bin, cmd.args, { stdio: ['pipe', 'ignore', 'ignore'] })
-
-    proc.stdin.write(text)
-    proc.stdin.end()
-    proc.on('close', (code) => code === 0 ? resolve() : reject(new Error(`clipboard exit ${code}`)))
-    proc.on('error', reject)
-  })
-}
+}))

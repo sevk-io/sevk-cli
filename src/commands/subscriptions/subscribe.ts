@@ -1,20 +1,21 @@
 import * as p from '@clack/prompts'
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { assertJsonObject } from '~/lib/json-input'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { parseContactDataFlags } from '~/input/contact-input'
+import { emailAnswer, rejectInvalidEmails } from '~/input/email-rules'
+import type { JsonObject } from '~/input/json-input'
 import {
   error,
-  isInteractive,
   json,
-  success
-} from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-
-interface SubscribeResponse {
-  alreadySubscribed?: boolean
-}
+  success,
+  usageError
+} from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { canPrompt } from '~/prompts/can-prompt'
+import type { SubscribeResponse } from '~/types/subscription'
 
 export default defineCommand({
   meta: { name: 'subscribe', description: 'Subscribe a contact' },
@@ -22,16 +23,31 @@ export default defineCommand({
     ...globalArgs,
     email: { type: 'string', description: 'Contact email' },
     'audience-id': { type: 'string', description: 'Audience ID' },
-    data: { type: 'string', description: 'Contact metadata as a JSON object' }
+    data: { type: 'string', description: 'Contact data as a JSON object' }
   },
   async run({ args }) {
+    if (rejectEmptyFlags(args, ['audience-id', 'email', 'data']) || rejectInvalidEmails(args, { email: 'subscription' })) {
+      return
+    }
+
+    let data: JsonObject | undefined
+
+    try {
+      data = parseContactDataFlags({ dataJson: args.data }, { allowNull: false })
+    } catch (err: unknown) {
+      error(err)
+      process.exitCode = 1
+
+      return
+    }
+
     let email = args.email
 
-    if (!email && isInteractive()) {
+    if (!email && canPrompt()) {
       const result = await p.text({
         message: 'Email to subscribe',
         placeholder: 'contact@example.com',
-        validate: (v) => (!v ? 'Required' : undefined)
+        validate: emailAnswer('subscription')
       })
 
       if (p.isCancel(result)) {
@@ -42,7 +58,7 @@ export default defineCommand({
     }
 
     if (!email) {
-      error('Email is required. Use --email.')
+      usageError('Email is required. Use --email.')
       process.exitCode = 1
 
       return
@@ -55,26 +71,19 @@ export default defineCommand({
       body.audienceId = args['audience-id']
     }
 
-    if (args.data !== undefined) {
-      try {
-        body.data = assertJsonObject(JSON.parse(args.data), '--data')
-      } catch {
-        error('--data must be a valid JSON object.')
-        process.exitCode = 1
-
-        return
-      }
+    if (data !== undefined) {
+      body.data = data
     }
 
     try {
       const result = await withSpinner(
-        { start: 'Subscribing...', success: 'Subscribed' },
+        { start: 'Subscribing...' },
         () => client.post<SubscribeResponse>('/subscriptions/subscribe', body)
       )
 
       if (isJsonOutput(args)) {
         json(result)
-      } else if (result.alreadySubscribed) {
+      } else if (!result.changed) {
         success(`${email} is already subscribed`)
       } else {
         success(`${email} subscribed`)

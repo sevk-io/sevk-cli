@@ -1,45 +1,26 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, isMenuMode, json } from '~/lib/output'
-import type { PaginationRequest } from '~/lib/pagination'
+import { createClient } from '~/api/client'
+import type { PaginationRequest, PaginationResult } from '~/api/pagination'
 import {
-  assertCursorExclusive,
-  interactivePaginate,
   paginationArgs,
   paginationQuery,
-  printPaginationInfo
-} from '~/lib/pagination'
-import { withSpinner } from '~/lib/spinner'
-import { table } from '~/lib/table'
-
-interface BlocklistEntry {
-  id: string
-  type: string
-  value: string
-  reason?: string | null
-  createdAt?: string | null
-}
-
-interface BlocklistListResponse {
-  items: BlocklistEntry[]
-  total?: number
-  totalPages?: number
-  hasMore?: boolean
-  nextCursor?: string | null
-  prevCursor?: string | null
-}
+  rejectInvalidPagination
+} from '~/api/pagination'
+import { getClientOpts, globalArgs } from '~/args/args'
+import { runListCommand } from '~/command/list-command'
+import { table } from '~/output/table'
+import type { BlocklistEntry } from '~/types/blocklist-entry'
 
 const columns = [
   { key: 'id', label: 'ID' },
   { key: 'type', label: 'Type' },
   { key: 'value', label: 'Value' },
-  { key: 'reason', label: 'Reason', format: (value: string) => value || '-' },
+  { key: 'reason', label: 'Reason', shorten: true, format: (value: string | null) => value ?? '-' },
   {
     key: 'createdAt',
     label: 'Created',
-    format: (value: string) => value ? new Date(value).toLocaleDateString() : '-'
+    format: (value: string) => new Date(value).toLocaleDateString()
   }
 ]
 
@@ -49,65 +30,27 @@ export default defineCommand({
     ...globalArgs,
     ...paginationArgs
   },
-  async run({ args }) {
-    try {
-      assertCursorExclusive(args)
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
+  async run({ args, rawArgs }) {
+    if (rejectInvalidPagination(args)) {
       return
     }
 
     const client = await createClient(getClientOpts(args))
     const fetchPage = (pagination: PaginationRequest) => {
-      return client.get<BlocklistListResponse>(
+      return client.get<PaginationResult<BlocklistEntry>>(
         '/inbound-settings/blocklist',
         paginationQuery(pagination)
       )
     }
 
-    try {
-      if (isJsonOutput(args)) {
-        const result = await withSpinner(
-          { start: 'Fetching blocklist...' },
-          () => fetchPage(args)
-        )
-
-        json(result)
-
-        return
-      }
-
-      if (isMenuMode()) {
-        await interactivePaginate<BlocklistEntry>({
-          fetch: fetchPage,
-          render: items => table(items, columns),
-          limit: Number(args.limit || 20),
-          args
-        })
-
-        return
-      }
-
-      const result = await withSpinner(
-        { start: 'Fetching blocklist...' },
-        () => fetchPage(args)
-      )
-
-      if (result.items.length === 0) {
-        console.log('\n  No blocklist entries found.\n')
-
-        return
-      }
-
-      table(result.items, columns)
-      printPaginationInfo('sevk inbound blocklist list', args, result)
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
-      return
-    }
+    await runListCommand({
+      name: 'sevk inbound blocklist list',
+      rawArgs,
+      args,
+      loading: 'Fetching blocklist...',
+      fetch: fetchPage,
+      render: items => table(items, columns),
+      empty: 'No blocklist entries found.'
+    })
   }
 })

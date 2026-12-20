@@ -1,18 +1,12 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
-
-interface Template {
-  id: string
-  title?: string | null
-  style?: string | null
-  createdAt: string
-  updatedAt?: string | null
-}
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
+import type { Template } from '~/types/template-record'
 
 export default defineCommand({
   meta: { name: 'get', description: 'Get template details' },
@@ -26,7 +20,7 @@ export default defineCommand({
     try {
       const template = await withSpinner(
         { start: 'Fetching template...' },
-        () => client.get<Template>(`/templates/${args.id}`)
+        () => client.get<Template>(apiPath`/templates/${args.id}`)
       )
 
       if (isJsonOutput(args)) {
@@ -35,10 +29,10 @@ export default defineCommand({
         console.log()
         keyValue([
           ['ID', template.id],
-          ['Title', template.title || '-'],
-          ['Style', template.style || '-'],
+          ['Title', template.title],
+          ['Style', template.style],
           ['Created', new Date(template.createdAt).toLocaleString()],
-          ['Updated', template.updatedAt ? new Date(template.updatedAt).toLocaleString() : '-']
+          ['Updated', new Date(template.updatedAt).toLocaleString()]
         ])
         console.log()
       }

@@ -1,43 +1,24 @@
 import { defineCommand } from 'citty'
-import pc from 'picocolors'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { broadcastTarget } from '~/output/broadcast-label'
+import { formatBroadcastStatus } from '~/output/broadcast-status'
+import { error, json } from '~/output/output'
+import { countOf } from '~/output/plural'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
+import type { BroadcastDetail } from '~/types/broadcast'
 
-const statusColor: Record<string, (s: string) => string> = {
-  DRAFT: pc.dim,
-  SCHEDULED: pc.cyan,
-  STARTING: pc.yellow,
-  SENDING: pc.blue,
-  SENT: pc.green,
-  FAILED: pc.red,
-  CANCELLING: pc.yellow,
-  CANCELLED: pc.red
-}
+const senderLine = (broadcast: BroadcastDetail): string => {
+  const address = broadcast.email ?? (broadcast.domain ? `no-reply@${broadcast.domain.domain}` : null)
 
-interface Broadcast {
-  id: string
-  name?: string | null
-  subject?: string | null
-  senderName?: string | null
-  email?: string | null
-  status: string
-  targetType?: string | null
-  style?: string | null
-  sentCount?: number | null
-  failedCount?: number | null
-  topic?: { name: string } | null
-  segment?: { name: string } | null
-  audience?: { name: string, contactsCount?: number | null } | null
-  domain?: { domain: string } | null
-  scheduledAt?: string | null
-  sentAt?: string | null
-  completedAt?: string | null
-  createdAt: string
-  updatedAt: string
+  if (address) {
+    return broadcast.senderName ? `${broadcast.senderName} <${address}>` : address
+  }
+
+  return broadcast.senderName ? `${broadcast.senderName} (default address)` : '-'
 }
 
 export default defineCommand({
@@ -52,38 +33,32 @@ export default defineCommand({
     try {
       const b = await withSpinner(
         { start: 'Fetching broadcast...' },
-        () => client.get<Broadcast>(`/broadcasts/${args.id}`)
+        () => client.get<BroadcastDetail>(apiPath`/broadcasts/${args.id}`)
       )
 
       if (isJsonOutput(args)) {
         json(b)
       } else {
-        const from = b.senderName && b.email
-          ? `${b.senderName} <${b.email}>`
-          : b.email
-            ? b.email
-            : '-'
+        const from = senderLine(b)
 
-        const target = b.targetType === 'ALL' ? 'All contacts'
-          : b.targetType === 'TOPIC' && b.topic ? `Topic: ${b.topic.name}`
-            : b.targetType === 'SEGMENT' && b.segment ? `Segment: ${b.segment.name}`
-              : b.audience ? `Audience: ${b.audience.name}` : '-'
+        const target = broadcastTarget(b) ?? '-'
 
-        const status = (statusColor[b.status] || pc.white)(b.status)
+        const status = formatBroadcastStatus(b.status)
 
         const pairs: [string, string][] = [
           ['ID', b.id],
-          ['Name', b.name || '-'],
-          ['Subject', b.subject || '-'],
+          ['Name', b.name],
+          ['Subject', b.subject],
           ['From', from],
           ['Status', status],
           ['Target', target],
-          ['Style', b.style || '-'],
-          ['Emails Sent', String(((b.sentCount ?? 0) + (b.failedCount ?? 0)) || '-')]
+          ['Style', b.style],
+          ['Sent', String(b.sentCount)],
+          ['Failed', String(b.failedCount)]
         ]
 
         if (b.audience) {
-          pairs.push(['Audience', `${b.audience.name} (${b.audience.contactsCount ?? '?'} contacts)`])
+          pairs.push(['Audience', `${b.audience.name} (${countOf(b.audience.contactsCount, 'contact')})`])
         }
 
         if (b.domain) {

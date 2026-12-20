@@ -1,6 +1,6 @@
 import { defineCommand } from 'citty'
 
-import addContact from './add-contact'
+import addContacts from './add-contacts'
 import create from './create'
 import del from './delete'
 import get from './get'
@@ -18,7 +18,7 @@ export default defineCommand({
     update,
     delete: del,
     'list-contacts': listContacts,
-    'add-contact': addContact,
+    'add-contacts': addContacts,
     'remove-contact': removeContact
   }
 })

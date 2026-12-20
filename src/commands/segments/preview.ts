@@ -1,15 +1,18 @@
-import { readFile } from 'node:fs/promises'
-
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json, success } from '~/lib/output'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { fileFieldsHelp } from '~/input/file-fields'
+import { readJsonObjectFile } from '~/input/json-file'
 import {
   parseSegmentDefinition,
+  SEGMENT_FILE_FIELDS,
   type SegmentDefinition
-} from '~/lib/segment-input'
-import { withSpinner } from '~/lib/spinner'
+} from '~/input/segment-input'
+import { error, json, success } from '~/output/output'
+import { countOf } from '~/output/plural'
+import { withSpinner } from '~/output/spinner'
 
 interface PreviewContact {
   id: string
@@ -19,7 +22,7 @@ interface PreviewContact {
 }
 
 interface PreviewResponse {
-  count: number
+  contactsCount: number
   contacts: PreviewContact[]
 }
 
@@ -28,37 +31,39 @@ export default defineCommand({
   args: {
     ...globalArgs,
     'audience-id': { type: 'string', description: 'Audience ID', required: true },
-    file: { type: 'string', description: 'JSON file with segment rules ({rules, operator, limitToTopics?, groups?})', required: true }
+    file: { type: 'string', description: fileFieldsHelp(SEGMENT_FILE_FIELDS, ['rules', 'operator']), required: true }
   },
   async run({ args }) {
-    const client = await createClient(getClientOpts(args))
+    if (rejectEmptyFlags(args, ['audience-id', 'file'])) {
+      return
+    }
 
     let body: SegmentDefinition
 
     try {
-      const raw = await readFile(args.file, 'utf-8')
-
       body = parseSegmentDefinition(
-        JSON.parse(raw),
+        await readJsonObjectFile(args.file),
         true
       ) as SegmentDefinition
     } catch (err: unknown) {
-      error(`Cannot read or parse file: ${err instanceof Error ? err.message : String(err)}`)
+      error(err)
       process.exitCode = 1
 
       return
     }
 
+    const client = await createClient(getClientOpts(args))
+
     try {
       const result = await withSpinner(
         { start: 'Previewing segment...' },
-        () => client.post<PreviewResponse>(`/audiences/${args['audience-id']}/segments/preview`, body)
+        () => client.post<PreviewResponse>('/segments/preview', { ...body, audienceId: args['audience-id'] })
       )
 
       if (isJsonOutput(args)) {
         json(result)
       } else {
-        success(`Preview: ${result.count} contacts match`)
+        success(`Preview: ${countOf(result.contactsCount, 'contact')} ${result.contactsCount === 1 ? 'matches' : 'match'}`)
       }
     } catch (err: unknown) {
       error(err)

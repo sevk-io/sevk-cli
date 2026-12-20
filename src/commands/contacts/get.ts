@@ -1,18 +1,12 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
-
-interface Contact {
-  id: string
-  email: string
-  subscribed: boolean
-  data?: { firstName?: string, lastName?: string, [k: string]: unknown } | null
-  createdAt: string
-}
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
+import type { Contact } from '~/types/contact-record'
 
 const contactName = (value: unknown): string =>
   typeof value === 'string' && value ? value : '-'
@@ -29,7 +23,7 @@ export default defineCommand({
     try {
       const contact = await withSpinner(
         { start: 'Fetching contact...' },
-        () => client.get<Contact>(`/contacts/${args.id}`)
+        () => client.get<Contact>(apiPath`/contacts/${args.id}`)
       )
 
       if (isJsonOutput(args)) {
@@ -39,6 +33,7 @@ export default defineCommand({
         keyValue([
           ['ID', contact.id],
           ['Email', contact.email],
+          ['External ID', contact.externalId ?? '-'],
           ['First Name', contactName(contact.data?.firstName)],
           ['Last Name', contactName(contact.data?.lastName)],
           ['Subscribed', contact.subscribed ? 'Yes' : 'No'],

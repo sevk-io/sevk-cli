@@ -1,7 +1,7 @@
-import { runCliCommand } from './helpers/command'
 import { expect, test } from 'bun:test'
 
 import updateDomain from '../src/commands/domains/update'
+import { runCliCommand } from './helpers/command'
 
 test.each(['gelen', ''])('domain update preserves the %j receiving prefix', async prefix => {
   const id = crypto.randomUUID()

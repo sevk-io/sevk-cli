@@ -1,19 +1,15 @@
 import { defineCommand } from 'citty'
-import pc from 'picocolors'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json, success } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-
-interface Domain {
-  domain: string
-  verified?: boolean
-  verificationToken?: string
-}
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { pc } from '~/output/colors'
+import { error, json, success } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import type { DomainDetail } from '~/types/domain'
 
 export default defineCommand({
-  meta: { name: 'verify', description: 'Check DKIM status with SES and mark the domain as verified if ready' },
+  meta: { name: 'verify', description: 'Check ownership, DKIM, MAIL FROM and the sending identity, and mark the domain verified when all pass' },
   args: {
     ...globalArgs,
     id: { type: 'positional', description: 'Domain ID', required: true }
@@ -23,8 +19,8 @@ export default defineCommand({
 
     try {
       const domain = await withSpinner(
-        { start: 'Checking DKIM status with SES...' },
-        () => client.post<Domain>(`/domains/${args.id}/verify`)
+        { start: 'Checking domain verification...' },
+        () => client.post<DomainDetail>(apiPath`/domains/${args.id}/verify`)
       )
 
       if (!domain.verified) {

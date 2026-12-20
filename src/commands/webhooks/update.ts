@@ -1,27 +1,19 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { parseBooleanFlag } from '~/lib/boolean-flag'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
-import { parseWebhookEventList } from '~/lib/webhook-event'
-
-interface Webhook {
-  id: string
-  url: string
-  events: string[]
-  enabled: boolean
-  secret: string | null
-  failureCount: number
-  lastFailureAt: string | null
-  lastDeliveryAt: string | null
-  disabledAt: string | null
-  projectId: string
-  createdAt: string
-  updatedAt: string
-}
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { parseBooleanFlag } from '~/args/boolean-flag'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { rejectEmptyUpdate } from '~/args/no-fields'
+import { optionValues, repeatableOption } from '~/args/repeatable-option'
+import { parseWebhookEventList } from '~/args/webhook-event'
+import { rejectInvalidWebhookUrl } from '~/input/webhook-url'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
+import type { Webhook } from '~/output/webhook'
+import { webhookRows } from '~/output/webhook'
 
 export default defineCommand({
   meta: { name: 'update', description: 'Update a webhook' },
@@ -29,11 +21,14 @@ export default defineCommand({
     ...globalArgs,
     id: { type: 'positional', description: 'Webhook ID', required: true },
     url: { type: 'string', description: 'Webhook URL' },
-    events: { type: 'string', description: 'Comma-separated event types' },
+    events: repeatableOption({ type: 'string', description: 'Comma-separated event types' }),
     enabled: { type: 'string', description: 'Enable/disable webhook: true or false' }
   },
-  async run({ args }) {
-    const client = await createClient(getClientOpts(args))
+  async run({ args, cmd }) {
+    if (rejectEmptyFlags(args, ['url']) || rejectInvalidWebhookUrl(args.url)) {
+      return
+    }
+
     const body: Record<string, string | string[] | boolean> = {}
 
     if (args.url !== undefined) {
@@ -42,7 +37,7 @@ export default defineCommand({
 
     try {
       if (args.events !== undefined) {
-        body.events = parseWebhookEventList(args.events)
+        body.events = parseWebhookEventList(optionValues(cmd, 'events', args.events) ?? [])
       }
 
       if (args.enabled !== undefined) {
@@ -55,22 +50,23 @@ export default defineCommand({
       return
     }
 
+    if (rejectEmptyUpdate(body, ['url', 'events', 'enabled'])) {
+      return
+    }
+
+    const client = await createClient(getClientOpts(args))
+
     try {
       const webhook = await withSpinner(
         { start: 'Updating webhook...', success: 'Webhook updated' },
-        () => client.put<Webhook>(`/webhooks/${args.id}`, body)
+        () => client.put<Webhook>(apiPath`/webhooks/${args.id}`, body)
       )
 
       if (isJsonOutput(args)) {
         json(webhook)
       } else {
         console.log()
-        keyValue([
-          ['ID', webhook.id],
-          ['URL', webhook.url],
-          ['Events', Array.isArray(webhook.events) ? webhook.events.join(', ') : '-'],
-          ['Enabled', webhook.enabled ? 'Yes' : 'No']
-        ])
+        keyValue(webhookRows(webhook))
         console.log()
       }
     } catch (err: unknown) {

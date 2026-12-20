@@ -1,135 +1,98 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 
 import * as p from '@clack/prompts'
 import { render } from 'sevk'
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { parseBooleanFlag } from '~/lib/boolean-flag'
-import { createClient } from '~/lib/client'
+import { createClient } from '~/api/client'
+import { whenForbidden } from '~/api/forbidden-fallback'
+import { type IdempotencyHeader, idempotencyHeader } from '~/api/idempotency-key'
+import { listAll } from '~/api/list-all'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { parseNullableBooleanFlag } from '~/args/boolean-flag'
+import { rejectConflictingFlags } from '~/args/conflicting-flags'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { listEntries } from '~/args/list-flag'
+import { reportMissingFlags } from '~/args/missing-flags'
+import { optionValues, repeatableOption } from '~/args/repeatable-option'
+import { attachmentPaths, isExistingFile, splitFileEntries } from '~/input/attachment-paths'
+import { assertContentId } from '~/input/content-id'
+import { contentTypeFor } from '~/input/content-type'
 import type {
   EmailAttachment,
-  EmailHeaders,
-  EmailTracking
-} from '~/lib/email-input'
-import { parseEmailHeaders } from '~/lib/email-input'
-import { validateIdempotencyKey } from '~/lib/idempotency-key'
+  SendEmailRequest
+} from '~/input/email-input'
+import { parseEmailHeaders } from '~/input/email-input'
+import { assertRecipientList, assertRecipientTotal } from '~/input/email-recipients'
+import { assertEmailFlag, emailAnswer } from '~/input/email-rules'
+import { readNonEmptyTextFile } from '~/input/text-file'
+import { CliError } from '~/lib/cli-error'
 import {
   error,
-  isInteractive,
   json,
-  success
-} from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-
-const SENDER_PREFIXES = [
-  'noreply',
-  'hello',
-  'hi',
-  'info',
-  'support',
-  'contact',
-  'no-reply',
-  'team',
-  'news'
-]
+  success,
+  usageError
+} from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { canPrompt } from '~/prompts/can-prompt'
+import { requiredAnswer } from '~/prompts/required-answer'
+import { promptSenderAddress } from '~/prompts/sender-address'
+import type { Domain as DomainResponse } from '~/types/domain'
 
 const MAX_ATTACHMENTS = 10
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
-const MIME_TYPES: Record<string, string> = {
-  '.pdf': 'application/pdf',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.txt': 'text/plain',
-  '.csv': 'text/csv',
-  '.json': 'application/json',
-  '.html': 'text/html',
-  '.htm': 'text/html',
-  '.xml': 'application/xml',
-  '.zip': 'application/zip',
-  '.tar': 'application/x-tar',
-  '.gz': 'application/gzip',
-  '.doc': 'application/msword',
-  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  '.xls': 'application/vnd.ms-excel',
-  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  '.ppt': 'application/vnd.ms-powerpoint',
-  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  '.mp3': 'audio/mpeg',
-  '.wav': 'audio/wav',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.mov': 'video/quicktime'
-}
-
-const guessContentType = (path: string): string => {
-  const ext = extname(path).toLowerCase()
-
-  return MIME_TYPES[ext] ?? 'application/octet-stream'
-}
-
-interface SendEmailRequest {
-  from: string
-  to: string | string[]
-  subject: string
-  html?: string | null
-  text?: string | null
-  reply_to?: string | string[]
-  cc?: string | string[]
-  bcc?: string | string[]
-  attachments?: EmailAttachment[]
-  tracking?: EmailTracking
-  headers?: EmailHeaders
-  scheduledAt?: string
-}
-
-interface Domain {
-  domain: string
-  verified?: boolean
-}
+type Domain = Pick<DomainResponse, 'domain' | 'verified'>
 
 interface SendResponse {
-  id?: string
-  ids?: string[]
+  ids: string[]
 }
 
-const splitList = (value: string | undefined): string[] => {
-  if (!value) {
-    return []
-  }
+const separatorIndex = (entry: string, flag: '--cid' | '--inline'): number => {
+  const searchFrom = flag === '--inline' && /^[A-Za-z]:[\\/]/.test(entry) ? 2 : 0
 
-  return value.split(',').map((s) => s.trim()).filter(Boolean)
+  return entry.indexOf(':', searchFrom)
 }
 
-const splitCidEntry = (
-  entry: string,
-  flag: '--cid' | '--inline',
-  pathMayHaveDrivePrefix = false
-): [string, string] => {
-  const searchFrom = pathMayHaveDrivePrefix && /^[A-Za-z]:[\\/]/.test(entry) ? 2 : 0
-  const idx = entry.indexOf(':', searchFrom)
+const splitCidEntry = (entry: string, flag: '--cid' | '--inline'): [string, string] => {
+  const idx = separatorIndex(entry, flag)
 
   if (idx <= 0 || idx === entry.length - 1) {
     const left = flag === '--cid' ? 'filename' : 'path'
 
-    throw new Error(`Invalid ${flag} value "${entry}". Expected "${left}:cid".`)
+    throw new CliError('VALIDATION_ERROR', `Invalid ${flag} value "${entry}". Expected "${left}:cid".`)
   }
 
-  return [entry.slice(0, idx), entry.slice(idx + 1)]
+  const contentId = entry.slice(idx + 1)
+
+  assertContentId(flag, contentId)
+
+  return [entry.slice(0, idx), contentId]
 }
 
-const parseCidMap = (raw: string | undefined): Map<string, string> => {
-  const map = new Map<string, string>()
+const wholeEntryFile = (entry: string, flag: '--cid' | '--inline'): string | undefined => {
+  const idx = separatorIndex(entry, flag)
 
-  for (const entry of splitList(raw)) {
+  return idx > 0 && !entry.slice(idx + 1).includes(',') ? entry.slice(0, idx) : undefined
+}
+
+const parseCidMap = async (
+  raw: readonly string[] | undefined,
+  attachedNames: ReadonlyMap<string, number>
+): Promise<Map<string, string>> => {
+  const map = new Map<string, string>()
+  const entries = await splitFileEntries('cid', raw, {
+    resolves: (candidate) => attachedNames.has(wholeEntryFile(candidate, '--cid') ?? ''),
+    complete: (candidate) => wholeEntryFile(candidate, '--cid') !== undefined
+  })
+
+  for (const entry of entries) {
     const [filename, cid] = splitCidEntry(entry, '--cid')
+
+    if (map.has(filename)) {
+      throw new CliError('USAGE_ERROR', `--cid "${filename}" is given more than once. Use --inline <path>:<cid> for each file.`)
+    }
 
     map.set(filename, cid)
   }
@@ -137,11 +100,19 @@ const parseCidMap = (raw: string | undefined): Map<string, string> => {
   return map
 }
 
-const parseInlineEntries = (raw: string | undefined): { path: string, cid: string }[] => {
+const parseInlineEntries = async (raw: readonly string[] | undefined): Promise<{ path: string, cid: string }[]> => {
   const out: { path: string, cid: string }[] = []
+  const entries = await splitFileEntries('inline', raw, {
+    resolves: async (candidate) => {
+      const path = wholeEntryFile(candidate, '--inline')
 
-  for (const entry of splitList(raw)) {
-    const [path, cid] = splitCidEntry(entry, '--inline', true)
+      return path !== undefined && await isExistingFile(path)
+    },
+    complete: (candidate) => wholeEntryFile(candidate, '--inline') !== undefined
+  })
+
+  for (const entry of entries) {
+    const [path, cid] = splitCidEntry(entry, '--inline')
 
     out.push({ path, cid })
   }
@@ -149,51 +120,91 @@ const parseInlineEntries = (raw: string | undefined): { path: string, cid: strin
   return out
 }
 
-const loadAttachments = async (
-  paths: string[],
-  cidByFilename: Map<string, string>,
-  inlineEntries: { path: string, cid: string }[]
-): Promise<EmailAttachment[]> => {
-  const attachments: EmailAttachment[] = []
+const loadMarkupFile = async (path: string): Promise<string | undefined> => {
+  const markup = await readNonEmptyTextFile('Markup file', path)
+
+  if (markup === undefined) {
+    return
+  }
+
+  try {
+    return render(markup)
+  } catch (err: unknown) {
+    error(err instanceof Error && err.message ? err.message : `Cannot render markup file: ${path}`)
+    process.exitCode = 1
+
+    return
+  }
+}
+
+const exceedsTotal = (totalBytes: number): CliError => {
+  return new CliError('VALIDATION_ERROR', `Attachments exceed ${MAX_ATTACHMENT_BYTES / 1024 / 1024} MiB total: ${totalBytes} bytes (limit ${MAX_ATTACHMENT_BYTES} bytes)`)
+}
+
+const assertAttachmentLimits = async (paths: string[]): Promise<void> => {
+  if (paths.length > MAX_ATTACHMENTS) {
+    throw new CliError('VALIDATION_ERROR', `Too many attachments: ${paths.length} (max ${MAX_ATTACHMENTS})`)
+  }
+
   let totalBytes = 0
 
   for (const path of paths) {
-    const buf = await readFile(path)
-
-    totalBytes += buf.byteLength
-    const filename = basename(path)
-    const att: EmailAttachment = {
-      filename,
-      content: buf.toString('base64'),
-      contentType: guessContentType(path)
-    }
-    const cid = cidByFilename.get(filename)
-
-    if (cid) {
-      att.cid = cid
-    }
-
-    attachments.push(att)
-  }
-
-  for (const { path, cid } of inlineEntries) {
-    const buf = await readFile(path)
-
-    totalBytes += buf.byteLength
-    attachments.push({
-      filename: basename(path),
-      content: buf.toString('base64'),
-      contentType: guessContentType(path),
-      cid
+    const stats = await stat(path).catch(() => {
+      throw new CliError('VALIDATION_ERROR', `Cannot read file: ${path}`)
     })
-  }
 
-  if (attachments.length > MAX_ATTACHMENTS) {
-    throw new Error(`Too many attachments: ${attachments.length} (max ${MAX_ATTACHMENTS})`)
+    if (!stats.isFile()) {
+      throw new CliError('VALIDATION_ERROR', `Attachment is not a regular file: ${path}`)
+    }
+
+    if (stats.size === 0) {
+      throw new CliError('VALIDATION_ERROR', `Attachment is empty: ${path}`)
+    }
+
+    totalBytes += stats.size
   }
 
   if (totalBytes > MAX_ATTACHMENT_BYTES) {
-    throw new Error(`Attachments exceed ${(MAX_ATTACHMENT_BYTES / 1024 / 1024).toFixed(0)}MB total (${(totalBytes / 1024 / 1024).toFixed(2)}MB)`)
+    throw exceedsTotal(totalBytes)
+  }
+}
+
+interface AttachmentSource {
+  path: string
+  filename: string
+  contentId?: string
+}
+
+const loadAttachments = async (sources: AttachmentSource[]): Promise<EmailAttachment[]> => {
+  const attachments: EmailAttachment[] = []
+  let totalBytes = 0
+  const readBounded = async (path: string): Promise<Buffer> => {
+    const buf = await readFile(path).catch(() => {
+      throw new CliError('VALIDATION_ERROR', `Cannot read file: ${path}`)
+    })
+
+    totalBytes += buf.byteLength
+
+    if (totalBytes > MAX_ATTACHMENT_BYTES) {
+      throw exceedsTotal(totalBytes)
+    }
+
+    return buf
+  }
+
+  for (const { path, filename, contentId } of sources) {
+    const buf = await readBounded(path)
+    const att: EmailAttachment = {
+      filename,
+      content: buf.toString('base64'),
+      contentType: contentTypeFor(path)
+    }
+
+    if (contentId) {
+      att.contentId = contentId
+    }
+
+    attachments.push(att)
   }
 
   return attachments
@@ -204,7 +215,7 @@ export default defineCommand({
   args: {
     ...globalArgs,
     from: { type: 'string', description: 'Sender (e.g. "Name <email@domain.com>")' },
-    to: { type: 'string', description: 'Recipient(s), comma-separated' },
+    to: repeatableOption({ type: 'string', description: 'Recipient(s), comma-separated' }),
     subject: { type: 'string', description: 'Email subject' },
     html: { type: 'string', description: 'HTML body' },
     text: { type: 'string', description: 'Plain text body' },
@@ -212,83 +223,184 @@ export default defineCommand({
     'html-file': { type: 'string', description: 'Read HTML from file' },
     'text-file': { type: 'string', description: 'Read text from file' },
     'markup-file': { type: 'string', description: 'Read sevk markup from file' },
-    'reply-to': { type: 'string', description: 'Reply-to address(es), comma-separated' },
-    cc: { type: 'string', description: 'CC address(es), comma-separated' },
-    bcc: { type: 'string', description: 'BCC address(es), comma-separated' },
-    attach: { type: 'string', description: 'Attachment file path(s), comma-separated (max 10 files, 10MB total)' },
-    'track-open': { type: 'string', description: 'Open tracking: true|false (overrides domain default)' },
-    'track-click': { type: 'string', description: 'Click tracking: true|false (overrides domain default)' },
+    'reply-to': repeatableOption({ type: 'string', description: 'Reply-to address(es), comma-separated' }),
+    cc: repeatableOption({ type: 'string', description: 'CC address(es), comma-separated' }),
+    bcc: repeatableOption({ type: 'string', description: 'BCC address(es), comma-separated' }),
+    attach: repeatableOption({ type: 'string', description: 'Attachment file path(s), comma-separated (max 10 files, 10 MiB total)' }),
+    'open-tracking': { type: 'string', description: 'Open tracking: on|off|default (default uses the domain setting)' },
+    'click-tracking': { type: 'string', description: 'Click tracking: on|off|default (default uses the domain setting)' },
     headers: { type: 'string', description: 'Email headers as a JSON object with string values' },
-    cid: { type: 'string', description: 'Mark attached files as inline by filename, "filename:cid" (comma-separated for multiple)' },
-    inline: { type: 'string', description: 'Inline attachment(s), "path:cid" (comma-separated for multiple)' },
-    'idempotency-key': { type: 'string', description: 'Optional Idempotency-Key header (1-255 chars). Replays the same response on retries within 24h.' },
+    cid: repeatableOption({ type: 'string', description: 'Mark attached files as inline by filename, "filename:cid" (comma-separated for multiple)' }),
+    inline: repeatableOption({ type: 'string', description: 'Inline attachment(s), "path:cid" (comma-separated for multiple)' }),
+    'idempotency-key': { type: 'string', description: 'Optional Idempotency-Key header (1-255 chars). Retries with the same key and body within 24h replay the stored response once sevk reserved the send. A request rejected before that, for example for quota or balance, releases its key.' },
     'scheduled-at': { type: 'string', description: 'RFC 3339 delivery time, up to 30 days ahead (attachments are not supported)' }
   },
-  async run({ args }) {
-    let { from, to, subject } = args
+  async run({ args, cmd }) {
+    if (
+      rejectEmptyFlags(args, ['from', 'subject', 'html', 'text', 'markup', 'html-file', 'text-file', 'markup-file', 'attach', 'cid', 'inline', 'headers', 'idempotency-key', 'scheduled-at']) ||
+      rejectConflictingFlags(args, ['html', 'html-file', 'markup', 'markup-file']) ||
+      rejectConflictingFlags(args, ['text', 'text-file'])
+    ) {
+      return
+    }
+
+    let { from, subject } = args
+    let to: string[] | undefined
     let html = args.html
     let text = args.text
+    let replyTo: string[] | undefined
+    let cc: string[] | undefined
+    let bcc: string[] | undefined
+    let attachedFiles: AttachmentSource[]
+    let attachedNames: Map<string, number>
+    let cidByFilename: Map<string, string>
+    let sources: AttachmentSource[]
+    let openTracking: boolean | null | undefined
+    let clickTracking: boolean | null | undefined
+    let headers: SendEmailRequest['headers']
+    let extraHeaders: IdempotencyHeader | undefined
+
+    try {
+      to = args.to === undefined ? undefined : listEntries('to', optionValues(cmd, 'to', args.to) ?? [])
+      replyTo = args['reply-to'] === undefined ? undefined : listEntries('reply-to', optionValues(cmd, 'reply-to', args['reply-to']) ?? [])
+      cc = args.cc === undefined ? undefined : listEntries('cc', optionValues(cmd, 'cc', args.cc) ?? [])
+      bcc = args.bcc === undefined ? undefined : listEntries('bcc', optionValues(cmd, 'bcc', args.bcc) ?? [])
+
+      assertEmailFlag('--from', from, 'from')
+      assertEmailFlag('--to', to, 'recipient')
+      assertEmailFlag('--reply-to', replyTo, 'recipient')
+      assertEmailFlag('--cc', cc, 'recipient')
+      assertEmailFlag('--bcc', bcc, 'recipient')
+      assertRecipientList('--to', to)
+      assertRecipientList('--reply-to', replyTo)
+      assertRecipientList('--cc', cc)
+      assertRecipientList('--bcc', bcc)
+
+      if (to !== undefined) {
+        assertRecipientTotal(to, cc, bcc)
+      }
+
+      attachedFiles = (await attachmentPaths(optionValues(cmd, 'attach', args.attach))).map(path => ({ path, filename: basename(path) }))
+      attachedNames = new Map<string, number>()
+
+      for (const { filename } of attachedFiles) {
+        attachedNames.set(filename, (attachedNames.get(filename) ?? 0) + 1)
+      }
+
+      cidByFilename = await parseCidMap(optionValues(cmd, 'cid', args.cid), attachedNames)
+
+      const inlineFiles = (await parseInlineEntries(optionValues(cmd, 'inline', args.inline))).map(({ path, cid }) => ({ path, filename: basename(path), contentId: cid }))
+
+      sources = [...attachedFiles.map(file => ({ ...file, contentId: cidByFilename.get(file.filename) })), ...inlineFiles]
+      await assertAttachmentLimits(sources.map(({ path }) => path))
+      openTracking = parseNullableBooleanFlag(args['open-tracking'], '--open-tracking')
+      clickTracking = parseNullableBooleanFlag(args['click-tracking'], '--click-tracking')
+      headers = args.headers === undefined ? undefined : parseEmailHeaders(args.headers)
+      extraHeaders = idempotencyHeader(args['idempotency-key'])
+    } catch (err: unknown) {
+      error(err)
+      process.exitCode = 1
+
+      return
+    }
+
+    const unmatchedCid = [...cidByFilename.keys()].find((filename) => !attachedNames.has(filename))
+
+    if (unmatchedCid !== undefined) {
+      usageError(`--cid "${unmatchedCid}" matches no --attach file`)
+      process.exitCode = 1
+
+      return
+    }
+
+    const ambiguousCid = [...cidByFilename.keys()].find((filename) => (attachedNames.get(filename) ?? 0) > 1)
+
+    if (ambiguousCid !== undefined) {
+      usageError(`--cid "${ambiguousCid}" matches more than one --attach file. Use --inline <path>:<cid> for each of them.`)
+      process.exitCode = 1
+
+      return
+    }
+
+    if (sources.length > 0 && args['scheduled-at'] !== undefined) {
+      error('Attachments are not supported for scheduled email')
+      process.exitCode = 1
+
+      return
+    }
+
+    let attachments: EmailAttachment[]
+
+    try {
+      attachments = await loadAttachments(sources)
+    } catch (err: unknown) {
+      error(err)
+      process.exitCode = 1
+
+      return
+    }
 
     if (args['html-file']) {
-      try {
-        html = await readFile(args['html-file'], 'utf-8')
-      } catch {
-        error(`Cannot read file: ${args['html-file']}`); process.exitCode = 1
+      const fileContent = await readNonEmptyTextFile('--html-file', args['html-file'])
 
+      if (fileContent === undefined) {
         return
       }
+
+      html = fileContent
     }
 
     if (args['text-file']) {
-      try {
-        text = await readFile(args['text-file'], 'utf-8')
-      } catch {
-        error(`Cannot read file: ${args['text-file']}`); process.exitCode = 1
+      const fileContent = await readNonEmptyTextFile('--text-file', args['text-file'])
 
+      if (fileContent === undefined) {
         return
       }
+
+      text = fileContent
     }
 
     if (args['markup-file']) {
-      try {
-        const raw = await readFile(args['markup-file'], 'utf-8')
+      const rendered = await loadMarkupFile(args['markup-file'])
 
-        html = render(raw)
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : ''
-
-        error(message || `Cannot read file: ${args['markup-file']}`); process.exitCode = 1
-
+      if (rendered === undefined) {
         return
       }
+
+      html = rendered
     }
 
     if (args.markup) {
       html = render(args.markup)
     }
 
-    if (isInteractive() && (!from || !to || !subject)) {
+    if (canPrompt() && (!from || !to || !subject || (!html && !text))) {
       const client = await createClient(getClientOpts(args))
 
       if (!from) {
-        let domains: Domain[] = []
+        let domains: Domain[]
 
         try {
-          const result = await withSpinner(
+          domains = (await withSpinner(
             { start: 'Loading verified domains...' },
-            () => client.get<{ items: Domain[] }>('/domains')
-          )
+            () => listAll<Domain>(client, '/domains', { verified: 'true' }).catch(whenForbidden<Domain[]>([]))
+          )).filter((d) => d.verified)
+        } catch (err: unknown) {
+          error(err)
+          process.exitCode = 1
 
-          domains = result.items.filter((d) => d.verified)
-        } catch { /* ignore */ }
+          return
+        }
 
-        if (domains.length > 0) {
-          const domain = domains.length === 1
-            ? domains[0]
-            : await (async (): Promise<Domain | undefined> => {
+        const hostnames = [...new Set(domains.map((d) => d.domain))]
+
+        if (hostnames.length > 0) {
+          const hostname = hostnames.length === 1
+            ? hostnames[0]
+            : await (async (): Promise<string | undefined> => {
               const result = await p.select({
                 message: 'Select a verified domain',
-                options: domains.map((d) => ({ value: d, label: d.domain }))
+                options: hostnames.map((h) => ({ value: h, label: h }))
               })
 
               if (p.isCancel(result)) {
@@ -298,43 +410,22 @@ export default defineCommand({
               return result
             })()
 
-          if (!domain) {
+          if (!hostname) {
             return
           }
 
-          const suggestions = SENDER_PREFIXES.map((prefix) => `${prefix}@${domain.domain}`)
-          const fromResult = await p.select({
-            message: `From address (@${domain.domain})`,
-            options: [
-              ...suggestions.map((addr) => ({ value: addr, label: addr })),
-              { value: '__custom__', label: 'Custom address...' }
-            ]
-          })
+          const picked = await promptSenderAddress(hostname, 'From address', 'from')
 
-          if (p.isCancel(fromResult)) {
+          if (picked === undefined) {
             return
           }
 
-          if (fromResult === '__custom__') {
-            const custom = await p.text({
-              message: 'From address',
-              placeholder: `you@${domain.domain}`,
-              validate: (v) => (!v ? 'Required' : undefined)
-            })
-
-            if (p.isCancel(custom)) {
-              return
-            }
-
-            from = custom
-          } else {
-            from = fromResult as string
-          }
+          from = picked
         } else {
           const result = await p.text({
             message: 'From',
             placeholder: 'Name <email@domain.com>',
-            validate: (v) => (!v ? 'Required' : undefined)
+            validate: emailAnswer('from')
           })
 
           if (p.isCancel(result)) {
@@ -349,20 +440,30 @@ export default defineCommand({
         const result = await p.text({
           message: 'To',
           placeholder: 'recipient@example.com (comma-separated for multiple)',
-          validate: (v) => (!v ? 'Required' : undefined)
+          validate: requiredAnswer()
         })
 
         if (p.isCancel(result)) {
           return
         }
 
-        to = result
+        try {
+          to = listEntries('to', [result])
+          assertEmailFlag('--to', to, 'recipient')
+          assertRecipientList('--to', to)
+          assertRecipientTotal(to, cc, bcc)
+        } catch (err: unknown) {
+          error(err)
+          process.exitCode = 1
+
+          return
+        }
       }
 
       if (!subject) {
         const result = await p.text({
           message: 'Subject',
-          validate: (v) => (!v ? 'Required' : undefined)
+          validate: requiredAnswer()
         })
 
         if (p.isCancel(result)) {
@@ -391,24 +492,35 @@ export default defineCommand({
           const filePath = await p.text({
             message: 'File path',
             placeholder: 'email.html or email.sevk',
-            validate: (v) => (!v ? 'Required' : undefined)
+            validate: requiredAnswer()
           })
 
           if (p.isCancel(filePath)) {
             return
           }
 
-          try {
-            html = await readFile(filePath, 'utf-8')
-          } catch {
-            error(`Cannot read file: ${filePath}`); process.exitCode = 1
+          if (extname(filePath).toLowerCase() === '.sevk') {
+            const rendered = await loadMarkupFile(filePath)
 
-            return
+            if (rendered === undefined) {
+              return
+            }
+
+            html = rendered
+          } else {
+            const fileContent = await readNonEmptyTextFile('HTML file', filePath)
+
+            if (fileContent === undefined) {
+              return
+            }
+
+            html = fileContent
           }
         } else if (bodyType === 'markup') {
           const content = await p.text({
             message: 'sevk markup',
-            placeholder: '<section><heading>Hello</heading><paragraph>World</paragraph></section>'
+            placeholder: '<section><heading>Hello</heading><paragraph>World</paragraph></section>',
+            validate: requiredAnswer()
           })
 
           if (p.isCancel(content)) {
@@ -417,7 +529,7 @@ export default defineCommand({
 
           html = render(content as string)
         } else if (bodyType === 'html') {
-          const content = await p.text({ message: 'HTML body' })
+          const content = await p.text({ message: 'HTML body', validate: requiredAnswer() })
 
           if (p.isCancel(content)) {
             return
@@ -425,7 +537,7 @@ export default defineCommand({
 
           html = content as string
         } else {
-          const content = await p.text({ message: 'Text body' })
+          const content = await p.text({ message: 'Text body', validate: requiredAnswer() })
 
           if (p.isCancel(content)) {
             return
@@ -437,25 +549,23 @@ export default defineCommand({
     }
 
     if (!from || !to || !subject) {
-      error('Missing required fields: --from, --to, --subject')
-      process.exitCode = 1
+      reportMissingFlags({ from, to, subject })
 
       return
     }
 
     if (!html && !text) {
-      error('Missing email body: provide non-empty --html, --text, --markup, --html-file, --text-file, or --markup-file')
+      usageError('Missing email body: provide non-empty --html, --text, --markup, --html-file, --text-file, or --markup-file')
       process.exitCode = 1
 
       return
     }
 
     const client = await createClient(getClientOpts(args))
-    const toArray = to.split(',').map((s: string) => s.trim()).filter(Boolean)
 
     const body: SendEmailRequest = {
       from,
-      to: toArray.length === 1 ? toArray[0] : toArray,
+      to: to.length === 1 ? to[0] : to,
       subject
     }
 
@@ -467,111 +577,48 @@ export default defineCommand({
       body.text = text
     }
 
-    if (args['reply-to'] !== undefined) {
-      body.reply_to = args['reply-to'].split(',').map((s: string) => s.trim())
+    if (replyTo !== undefined) {
+      body.replyTo = replyTo
     }
 
-    if (args.cc !== undefined) {
-      body.cc = args.cc.split(',').map((s: string) => s.trim())
+    if (cc !== undefined) {
+      body.cc = cc
     }
 
-    if (args.bcc !== undefined) {
-      body.bcc = args.bcc.split(',').map((s: string) => s.trim())
+    if (bcc !== undefined) {
+      body.bcc = bcc
     }
 
-    if (args['scheduled-at']) {
+    if (args['scheduled-at'] !== undefined) {
       body.scheduledAt = args['scheduled-at']
     }
 
-    let cidByFilename: Map<string, string>
-    let inlineEntries: { path: string, cid: string }[]
-
-    try {
-      cidByFilename = parseCidMap(args.cid)
-      inlineEntries = parseInlineEntries(args.inline)
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
-      return
+    if (attachments.length > 0) {
+      body.attachments = attachments
     }
 
-    const attachPaths = splitList(args.attach)
-
-    if (attachPaths.length > 0 || inlineEntries.length > 0) {
-      if (body.scheduledAt) {
-        error('Attachments are not supported for scheduled email')
-        process.exitCode = 1
-
-        return
-      }
-      try {
-        body.attachments = await loadAttachments(attachPaths, cidByFilename, inlineEntries)
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : ''
-
-        error(message || 'Failed to load attachments')
-        process.exitCode = 1
-
-        return
-      }
+    if (openTracking !== undefined) {
+      body.openTracking = openTracking
     }
 
-    let trackOpen: boolean | undefined
-    let trackClick: boolean | undefined
-
-    try {
-      trackOpen = parseBooleanFlag(args['track-open'], '--track-open')
-      trackClick = parseBooleanFlag(args['track-click'], '--track-click')
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
-      return
+    if (clickTracking !== undefined) {
+      body.clickTracking = clickTracking
     }
 
-    if (trackOpen !== undefined || trackClick !== undefined) {
-      const tracking: EmailTracking = {}
-
-      if (trackOpen !== undefined) {
-        tracking.open = trackOpen
-      }
-
-      if (trackClick !== undefined) {
-        tracking.click = trackClick
-      }
-
-      body.tracking = tracking
+    if (headers !== undefined) {
+      body.headers = headers
     }
-
-    try {
-      if (args.headers !== undefined) {
-        body.headers = parseEmailHeaders(JSON.parse(args.headers))
-      }
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
-      return
-    }
-
-    const idempotencyKey = validateIdempotencyKey(args['idempotency-key'])
-    const extraHeaders = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined
 
     try {
       const result = await withSpinner(
-        body.scheduledAt
-          ? { start: 'Scheduling email...', success: 'Email scheduled' }
-          : { start: 'Sending email...', success: 'Email sent' },
+        { start: body.scheduledAt ? 'Scheduling email...' : 'Sending email...' },
         () => client.post<SendResponse>('/emails', body, extraHeaders)
       )
 
       if (isJsonOutput(args)) {
         json(result)
       } else {
-        const id = result.id || result.ids?.join(', ')
-
-        success(`Email ${body.scheduledAt ? 'scheduled' : 'sent'} (${id})`)
+        success(`Email accepted (${result.ids.join(', ')})`)
       }
     } catch (err: unknown) {
       error(err)

@@ -111,7 +111,6 @@ main() {
   echo ""
   echo "Installed sevk to ${INSTALL_DIR}/sevk"
 
-  # Add to PATH if not already there
   case ":$PATH:" in
     *":${INSTALL_DIR}:"*) ;;
     *)

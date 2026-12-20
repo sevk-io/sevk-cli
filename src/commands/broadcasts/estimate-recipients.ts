@@ -1,17 +1,17 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { assertEstimateBroadcastRelationships } from '~/lib/broadcast-input'
-import { createClient } from '~/lib/client'
-import { parseEnumFlag } from '~/lib/enum-flag'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
-
-const TARGET_TYPES = ['ALL', 'AUDIENCE', 'SEGMENT', 'TOPIC'] as const
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { parseEnumFlag } from '~/args/enum-flag'
+import { assertBroadcastTarget } from '~/input/broadcast-input'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
+import { BROADCAST_TARGET_TYPES } from '~/types/broadcast'
 
 interface RecipientEstimate {
-  count: number
+  recipientCount: number
 }
 
 export default defineCommand({
@@ -24,11 +24,15 @@ export default defineCommand({
     'segment-id': { type: 'string', description: 'Target segment ID (for SEGMENT)' }
   },
   async run({ args }) {
+    if (rejectEmptyFlags(args, ['audience-id', 'topic-id', 'segment-id'])) {
+      return
+    }
+
     try {
       const targetType = parseEnumFlag(
         args['target-type'],
         '--target-type',
-        TARGET_TYPES,
+        BROADCAST_TARGET_TYPES,
         { uppercase: true }
       )
       const body = {
@@ -38,7 +42,7 @@ export default defineCommand({
         ...(args['segment-id'] !== undefined ? { segmentId: args['segment-id'] } : {})
       }
 
-      assertEstimateBroadcastRelationships(body)
+      assertBroadcastTarget(body)
       const client = await createClient(getClientOpts(args))
       const result = await withSpinner(
         { start: 'Estimating recipients...' },
@@ -48,7 +52,7 @@ export default defineCommand({
       if (isJsonOutput(args)) json(result)
       else {
         console.log()
-        keyValue([['Recipients', String(result.count)]])
+        keyValue([['Recipients', String(result.recipientCount)]])
         console.log()
       }
     } catch (err: unknown) {

@@ -1,26 +1,29 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
 
 interface Analytics {
-  totalEmails?: number | null
-  sentEmails?: number | null
-  deliveredEmails?: number | null
-  openedEmails?: number | null
-  clickedEmails?: number | null
-  totalClicks?: number | null
-  bouncedEmails?: number | null
-  failedEmails?: number | null
-  unsubscribedEmails?: number | null
-  deliveryRate?: number | null
-  openRate?: number | null
-  clickRate?: number | null
-  bounceRate?: number | null
-  unsubscribeRate?: number | null
+  attemptedCount: number
+  sentCount: number
+  deliveredCount: number
+  openedCount: number
+  clickedCount: number
+  clickCount: number
+  bouncedCount: number
+  failedCount: number
+  unsubscribedCount: number
+  rates: {
+    delivery: number
+    open: number
+    click: number
+    bounce: number
+    unsubscribe: number
+  }
 }
 
 export default defineCommand({
@@ -35,7 +38,7 @@ export default defineCommand({
     try {
       const data = await withSpinner(
         { start: 'Fetching analytics...' },
-        () => client.get<Analytics>(`/broadcasts/${args.id}/analytics`)
+        () => client.get<Analytics>(apiPath`/broadcasts/${args.id}/analytics`)
       )
 
       if (isJsonOutput(args)) {
@@ -43,23 +46,23 @@ export default defineCommand({
       } else {
         console.log()
         keyValue([
-          ['Total', String(data.totalEmails ?? '-')],
-          ['Sent', String(data.sentEmails ?? '-')],
-          ['Delivered', String(data.deliveredEmails ?? '-')],
-          ['Opened', String(data.openedEmails ?? '-')],
-          ['Clicked', String(data.clickedEmails ?? '-')],
-          ['Total Clicks', String(data.totalClicks ?? '-')],
-          ['Bounced', String(data.bouncedEmails ?? '-')],
-          ['Failed', String(data.failedEmails ?? '-')],
-          ['Unsubscribed', String(data.unsubscribedEmails ?? '-')]
+          ['Attempted', String(data.attemptedCount)],
+          ['Sent', String(data.sentCount)],
+          ['Delivered', String(data.deliveredCount)],
+          ['Opened', String(data.openedCount)],
+          ['Clicked', String(data.clickedCount)],
+          ['Total Clicks', String(data.clickCount)],
+          ['Bounced', String(data.bouncedCount)],
+          ['Failed', String(data.failedCount)],
+          ['Unsubscribed', String(data.unsubscribedCount)]
         ])
         console.log()
         keyValue([
-          ['Delivery Rate', data.deliveryRate != null ? `${data.deliveryRate}%` : '-'],
-          ['Open Rate', data.openRate != null ? `${data.openRate}%` : '-'],
-          ['Click Rate', data.clickRate != null ? `${data.clickRate}%` : '-'],
-          ['Bounce Rate', data.bounceRate != null ? `${data.bounceRate}%` : '-'],
-          ['Unsubscribe Rate', data.unsubscribeRate != null ? `${data.unsubscribeRate}%` : '-']
+          ['Delivery Rate', `${data.rates.delivery}%`],
+          ['Open Rate', `${data.rates.open}%`],
+          ['Click Rate', `${data.rates.click}%`],
+          ['Bounce Rate', `${data.rates.bounce}%`],
+          ['Unsubscribe Rate', `${data.rates.unsubscribe}%`]
         ])
         console.log()
       }

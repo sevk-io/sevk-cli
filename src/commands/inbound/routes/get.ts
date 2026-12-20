@@ -1,21 +1,12 @@
 import { defineCommand } from 'citty'
-import pc from 'picocolors'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
-
-interface InboundRoute {
-  id: string
-  name: string
-  pattern: string
-  target: string
-  priority?: number | null
-  enabled?: boolean | null
-  createdAt?: string | null
-}
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { type InboundRoute, inboundRouteRows } from '~/output/inbound-route'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
 
 export default defineCommand({
   meta: { name: 'get', description: 'Get an inbound forward route' },
@@ -29,7 +20,7 @@ export default defineCommand({
     try {
       const route = await withSpinner(
         { start: 'Fetching route...' },
-        () => client.get<InboundRoute>(`/inbound-settings/routes/${args.id}`)
+        () => client.get<InboundRoute>(apiPath`/inbound-settings/routes/${args.id}`)
       )
 
       if (isJsonOutput(args)) {
@@ -39,15 +30,7 @@ export default defineCommand({
       }
 
       console.log()
-      keyValue([
-        ['ID', route.id],
-        ['Name', route.name],
-        ['Pattern', route.pattern],
-        ['Target', route.target],
-        ['Priority', String(route.priority ?? 0)],
-        ['Enabled', route.enabled ? pc.green('Yes') : pc.red('No')],
-        ['Created', route.createdAt ? new Date(route.createdAt).toLocaleString() : '-']
-      ])
+      keyValue([...inboundRouteRows(route), ['Created', new Date(route.createdAt).toLocaleString()]])
       console.log()
     } catch (err: unknown) {
       error(err)

@@ -1,13 +1,14 @@
 import { defineCommand } from 'citty'
 
 import activity from './activity'
-import bulkUpdate from './bulk-update'
 import create from './create'
+import createBatch from './create-batch'
 import del from './delete'
+import events from './events'
 import get from './get'
-import bulkImport from './import'
 import list from './list'
 import update from './update'
+import updateBatch from './update-batch'
 
 export default defineCommand({
   meta: { name: 'contacts', description: 'Manage contacts' },
@@ -18,7 +19,8 @@ export default defineCommand({
     update,
     delete: del,
     activity,
-    'bulk-import': bulkImport,
-    'bulk-update': bulkUpdate
+    events,
+    'create-batch': createBatch,
+    'update-batch': updateBatch
   }
 })

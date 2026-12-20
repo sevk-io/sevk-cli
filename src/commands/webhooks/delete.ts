@@ -1,35 +1,26 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json, success } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
+import { apiPath } from '~/api/api-path'
+import { globalArgs } from '~/args/args'
+import { runDelete } from '~/command/delete-command'
+import type { DeleteResponse } from '~/types/delete-response'
 
 export default defineCommand({
   meta: { name: 'delete', description: 'Delete a webhook' },
   args: {
     ...globalArgs,
-    id: { type: 'positional', description: 'Webhook ID', required: true }
+    id: { type: 'positional', description: 'Webhook ID', required: true },
+    yes: { type: 'boolean', alias: 'y', description: 'Skip confirmation' }
   },
   async run({ args }) {
-    const client = await createClient(getClientOpts(args))
+    const path = apiPath`/webhooks/${args.id}`
 
-    try {
-      const result = await withSpinner(
-        { start: 'Deleting webhook...', success: 'Webhook deleted' },
-        () => client.delete<{ id: string, deleted: true }>(`/webhooks/${args.id}`)
-      )
-
-      if (isJsonOutput(args)) {
-        json(result ?? { id: args.id, deleted: true })
-      } else {
-        success('Webhook deleted')
-      }
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
-      return
-    }
+    await runDelete({
+      args,
+      request: client => client.delete<DeleteResponse>(path),
+      question: () => `Delete webhook ${args.id}?`,
+      start: 'Deleting webhook...',
+      done: () => 'Webhook deleted'
+    })
   }
 })

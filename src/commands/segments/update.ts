@@ -1,15 +1,19 @@
-import { readFile } from 'node:fs/promises'
-
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json, success } from '~/lib/output'
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { rejectEmptyUpdate } from '~/args/no-fields'
+import { fileFieldsHelp } from '~/input/file-fields'
+import { readJsonObjectFile } from '~/input/json-file'
 import {
   parseSegmentDefinition,
+  SEGMENT_UPDATE_FIELDS,
   type SegmentUpdate
-} from '~/lib/segment-input'
-import { withSpinner } from '~/lib/spinner'
+} from '~/input/segment-input'
+import { error, json, success } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
 
 export default defineCommand({
   meta: { name: 'update', description: 'Update a segment' },
@@ -17,36 +21,47 @@ export default defineCommand({
     ...globalArgs,
     id: { type: 'positional', description: 'Segment ID', required: true },
     name: { type: 'string', description: 'Segment name' },
-    file: { type: 'string', description: 'JSON file containing any of: rules, operator, limitToTopics, groups' }
+    file: { type: 'string', description: fileFieldsHelp(SEGMENT_UPDATE_FIELDS) },
+    'trigger-workflows': { type: 'boolean', description: 'Start workflows for contacts that enter or leave the segment because of the new rules' }
   },
   async run({ args }) {
-    let body: SegmentUpdate = {}
-
-    if (args.name !== undefined) {
-      body.name = args.name
+    if (rejectEmptyFlags(args, ['name', 'file'])) {
+      return
     }
+
+    let body: SegmentUpdate = {}
 
     if (args.file !== undefined) {
       try {
-        const raw = await readFile(args.file, 'utf-8')
-        body = {
-          ...body,
-          ...parseSegmentDefinition(JSON.parse(raw), false)
-        }
+        body = parseSegmentDefinition(await readJsonObjectFile(args.file), false)
       } catch (err: unknown) {
-        error(`Cannot read or parse file: ${err instanceof Error ? err.message : String(err)}`)
+        error(err)
         process.exitCode = 1
 
         return
       }
     }
 
+    if (args.name !== undefined) {
+      body.name = args.name
+    }
+
+    const triggerWorkflows = args['trigger-workflows']
+
+    if (triggerWorkflows !== undefined) {
+      body.triggerWorkflows = triggerWorkflows
+    }
+
+    if (rejectEmptyUpdate(body, ['name', 'file'], ['triggerWorkflows'])) {
+      return
+    }
+
     const client = await createClient(getClientOpts(args))
 
     try {
       const segment = await withSpinner(
-        { start: 'Updating segment...', success: 'Segment updated' },
-        () => client.put(`/segments/${args.id}`, body)
+        { start: 'Updating segment...' },
+        () => client.put(apiPath`/segments/${args.id}`, body)
       )
 
       if (isJsonOutput(args)) {

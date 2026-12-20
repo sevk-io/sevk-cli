@@ -1,24 +1,11 @@
 import { defineCommand } from 'citty'
-import pc from 'picocolors'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
-
-interface InboundSecurityConfig {
-  domainId: string
-  dmarcStrict?: boolean | null
-  spfRequired?: boolean | null
-  catchAllEnabled?: boolean | null
-  acceptedRecipients: string[]
-  maxAttachmentSize?: number | null
-  allowedMimeTypes?: string[] | null
-  platform: {
-    maxAttachmentSizeCap: number
-  }
-}
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { type InboundSecurityConfig, printInboundSecurity } from '~/output/inbound-security'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
 
 export default defineCommand({
   meta: { name: 'get', description: 'Show inbound security config for a domain' },
@@ -32,7 +19,7 @@ export default defineCommand({
     try {
       const cfg = await withSpinner(
         { start: 'Fetching security config...' },
-        () => client.get<InboundSecurityConfig>(`/inbound-settings/security/${args['domain-id']}`)
+        () => client.get<InboundSecurityConfig>(apiPath`/inbound-settings/security/${args['domain-id']}`)
       )
 
       if (isJsonOutput(args)) {
@@ -41,26 +28,7 @@ export default defineCommand({
         return
       }
 
-      const mimeTypes = Array.isArray(cfg.allowedMimeTypes) ? cfg.allowedMimeTypes : []
-
-      console.log()
-      keyValue([
-        ['Domain ID', cfg.domainId],
-        ['DMARC strict', cfg.dmarcStrict ? pc.green('Yes') : pc.red('No')],
-        ['SPF required', cfg.spfRequired ? pc.green('Yes') : pc.red('No')],
-        ['Catch-all', cfg.catchAllEnabled ? pc.green('Yes') : pc.red('No')],
-        ['Accepted recipients', cfg.acceptedRecipients.join(', ') || pc.dim('(none)')],
-        ['Max attachment size', cfg.maxAttachmentSize ? `${cfg.maxAttachmentSize} bytes` : '-'],
-        ['Allowed MIME types', mimeTypes.length ? mimeTypes.join(', ') : pc.dim('(any)')]
-      ])
-
-      console.log()
-      console.log(pc.bold('Platform limits'))
-      keyValue([
-        ['Max attachment size cap', `${cfg.platform.maxAttachmentSizeCap} bytes`]
-      ])
-
-      console.log()
+      printInboundSecurity(cfg)
     } catch (err: unknown) {
       error(err)
       process.exitCode = 1

@@ -1,12 +1,19 @@
 import { defineCommand } from 'citty'
-import pc from 'picocolors'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { validateApiKeyAgainstApi } from '~/lib/auth-validation'
-import { DEFAULT_BASE_URL, SevkClient } from '~/lib/client'
-import { maskKey, resolveApiKey } from '~/lib/config'
-import { json } from '~/lib/output'
-import { keyValue } from '~/lib/table'
+import { validateApiKeyAgainstApi } from '~/api/auth-validation'
+import { DEFAULT_BASE_URL, SevkClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { maskKey, resolveApiKey } from '~/config/config'
+import { CliError } from '~/lib/cli-error'
+import { pc } from '~/output/colors'
+import { loginCommand } from '~/output/command-hint'
+import {
+  error,
+  errorBody,
+  json,
+  shouldOutputJson
+} from '~/output/output'
+import { keyValue } from '~/output/table'
 
 export default defineCommand({
   meta: { name: 'whoami', description: 'Show current authentication status' },
@@ -18,7 +25,7 @@ export default defineCommand({
       if (isJsonOutput(args)) {
         json({ authenticated: false })
       } else {
-        console.log('Not authenticated. Run `sevk login` to get started.')
+        error(new CliError('USAGE_ERROR', `Not authenticated. Run \`${loginCommand({ profile: args.profile, 'base-url': args['base-url'] })}\` to get started.`))
       }
 
       process.exitCode = 1
@@ -29,7 +36,6 @@ export default defineCommand({
     try {
       await validateApiKeyAgainstApi(new SevkClient(resolved.key, resolved.baseUrl))
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err)
       if (isJsonOutput(args)) {
         json({
           authenticated: false,
@@ -37,11 +43,12 @@ export default defineCommand({
           key: maskKey(resolved.key),
           source: resolved.source,
           baseUrl: resolved.baseUrl || DEFAULT_BASE_URL,
-          error: message
+          error: errorBody(err)
         })
       } else {
-        console.log(`Credential is configured but could not be authenticated: ${message}`)
+        error(shouldOutputJson(args) ? err : `Credential is configured but could not be authenticated: ${String(errorBody(err).message)}`)
       }
+
       process.exitCode = 1
 
       return

@@ -1,30 +1,34 @@
-import { readFile } from 'node:fs/promises'
-
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { parseNullableBooleanFlag } from '~/lib/boolean-flag'
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { parseNullableBooleanFlag } from '~/args/boolean-flag'
+import { rejectConflictingFlags } from '~/args/conflicting-flags'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { parseEnumFlag } from '~/args/enum-flag'
+import { rejectEmptyUpdate } from '~/args/no-fields'
+import { optionValues, repeatableOption } from '~/args/repeatable-option'
+import type { BroadcastVariant } from '~/args/variant-flag'
+import { parseVariantOptions } from '~/args/variant-flag'
 import {
-  assertUpdateBroadcastRelationships,
-  parseAbTestConfig
-} from '~/lib/broadcast-input'
-import { createClient } from '~/lib/client'
-import { parseEnumFlag } from '~/lib/enum-flag'
-import { parseIntegerFlag } from '~/lib/integer-flag'
-import { error, json, success } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { parseVariantFlag, parseVariantsJson } from '~/lib/variant-flag'
-
-interface Variant {
-  label: string
-  subject?: string
-  body?: string
-  fromName?: string
-}
-
-const BROADCAST_STYLES = ['HTML', 'MARKUP'] as const
-const TARGET_TYPES = ['ALL', 'AUDIENCE', 'SEGMENT', 'TOPIC'] as const
-const AB_TEST_METRICS = ['CLICK_RATE', 'OPEN_RATE'] as const
+  AB_TEST_DEFAULTS,
+  type AbTestConfig,
+  abTestHelp,
+  parseAbTestFlag,
+  parseAbTestShorthand
+} from '~/input/ab-test'
+import { assertUpdateBroadcastRelationships } from '~/input/broadcast-input'
+import { rejectInvalidEmails } from '~/input/email-rules'
+import { readTextFile } from '~/input/text-file'
+import {
+  error,
+  json,
+  success,
+  usageError
+} from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { BROADCAST_STYLES, BROADCAST_TARGET_TYPES, type BroadcastDetail } from '~/types/broadcast'
 
 export default defineCommand({
   meta: { name: 'update', description: 'Update a draft broadcast' },
@@ -34,8 +38,8 @@ export default defineCommand({
     name: { type: 'string', description: 'Broadcast name' },
     subject: { type: 'string', description: 'Email subject' },
     'sender-name': { type: 'string', description: 'Sender display name' },
-    email: { type: 'string', description: 'From address (full email)' },
-    'domain-id': { type: 'string', description: 'Verified domain ID' },
+    email: { type: 'string', description: 'Sender email (must belong to the domain)' },
+    'domain-id': { type: 'string', description: 'Project domain ID to send from (verify it before sending)' },
     'reply-to': { type: 'string', description: 'Reply-to email (empty string to clear)' },
     'reply-to-inbound': { type: 'boolean', description: 'Route replies to your inbound address (mutually exclusive with --reply-to)' },
     body: { type: 'string', description: 'Body content (sevk markup or HTML, depending on --style)' },
@@ -45,20 +49,33 @@ export default defineCommand({
     'audience-id': { type: 'string', description: 'Target audience ID' },
     'topic-id': { type: 'string', description: 'Target topic ID' },
     'segment-id': { type: 'string', description: 'Target segment ID' },
-    'scheduled-at': { type: 'string', description: 'ISO timestamp to schedule the broadcast (empty string to clear)' },
+    'scheduled-at': { type: 'string', description: 'ISO timestamp saved on the draft, or "null" to clear it; run `sevk broadcasts send` to queue it for that time' },
     'include-list-unsubscribe-header': { type: 'boolean', description: 'Toggle RFC 8058 List-Unsubscribe headers' },
     'open-tracking': { type: 'string', description: 'Open tracking: on|off|default (default clears the override)' },
     'click-tracking': { type: 'string', description: 'Click tracking: on|off|default (default clears the override)' },
-    'ab-test-percent': { type: 'string', description: 'A/B test sample size as percent (5-50)' },
-    'ab-test-eval-minutes': { type: 'string', description: 'A/B test eval window in minutes after the last test send (5-4320)' },
-    'ab-test-metric': { type: 'string', description: 'A/B winner metric: open_rate or click_rate' },
-    variant: { type: 'string', description: 'Variant JSON object, repeatable. Example: {"label":"A","subject":"Hello"}' },
-    'variants-json': { type: 'string', description: 'A/B variants as a JSON array' },
-    'ab-test-json': { type: 'string', description: 'Exact A/B config object or null, independent of variants' },
+    'ab-test-percent': { type: 'string', description: abTestHelp(false).percent },
+    'ab-test-eval-minutes': { type: 'string', description: abTestHelp(false).minutes },
+    'ab-test-metric': { type: 'string', description: abTestHelp(false).metric },
+    variant: repeatableOption({ type: 'string', description: 'Variant JSON object, repeatable, two to four in all. Example: --variant \'{"label":"A","subject":"Hello"}\' --variant \'{"label":"B","subject":"Hi"}\'' }),
+    variants: { type: 'string', description: 'A/B variants as a JSON array' },
+    'ab-test': { type: 'string', description: 'Exact A/B config object or null, independent of variants' },
     'remove-ab-test': { type: 'boolean', description: 'Remove the A/B test config and all variants from this draft' }
   },
-  async run({ args }) {
+  async run({ args, cmd }) {
+    if (rejectEmptyFlags(args, ['name', 'subject', 'sender-name', 'email', 'domain-id', 'scheduled-at', 'variants', 'body-file', 'ab-test'])) {
+      return
+    }
+
+    if (
+      rejectConflictingFlags(args, ['body', 'body-file']) ||
+      rejectConflictingFlags(args, ['variant', 'variants']) ||
+      rejectInvalidEmails(args, { email: 'broadcastSender', 'reply-to': 'broadcastReplyTo' })
+    ) {
+      return
+    }
+
     const payload: Record<string, unknown> = {}
+    let abTestChange: Partial<Required<AbTestConfig>> | undefined
 
     if (args.name !== undefined) {
       payload.name = args.name
@@ -85,7 +102,7 @@ export default defineCommand({
     }
 
     if (args['reply-to-inbound'] !== undefined) {
-      payload.replyToInbound = Boolean(args['reply-to-inbound'])
+      payload.replyToInbound = args['reply-to-inbound']
     }
 
     if (args.style !== undefined) {
@@ -106,7 +123,7 @@ export default defineCommand({
         payload.targetType = parseEnumFlag(
           args['target-type'],
           '--target-type',
-          TARGET_TYPES,
+          BROADCAST_TARGET_TYPES,
           { uppercase: true }
         )
       } catch (err: unknown) {
@@ -130,11 +147,11 @@ export default defineCommand({
     }
 
     if (args['scheduled-at'] !== undefined) {
-      payload.scheduledAt = args['scheduled-at']
+      payload.scheduledAt = args['scheduled-at'] === 'null' ? null : args['scheduled-at']
     }
 
     if (args['include-list-unsubscribe-header'] !== undefined) {
-      payload.includeListUnsubscribeHeader = Boolean(args['include-list-unsubscribe-header'])
+      payload.includeListUnsubscribeHeader = args['include-list-unsubscribe-header']
     }
 
     let openTracking: boolean | null | undefined
@@ -163,25 +180,23 @@ export default defineCommand({
     }
 
     if (args['body-file'] !== undefined) {
-      try {
-        payload.body = await readFile(args['body-file'], 'utf-8')
-      } catch {
-        error(`Cannot read file: ${args['body-file']}`); process.exitCode = 1
+      payload.body = await readTextFile(args['body-file'])
 
+      if (payload.body === undefined) {
         return
       }
     }
 
     const hasOtherAbTestFlags =
       args.variant !== undefined ||
-      args['variants-json'] !== undefined ||
-      args['ab-test-json'] !== undefined ||
+      args.variants !== undefined ||
+      args['ab-test'] !== undefined ||
       args['ab-test-percent'] !== undefined ||
       args['ab-test-eval-minutes'] !== undefined ||
       args['ab-test-metric'] !== undefined
 
     if (args['remove-ab-test'] && hasOtherAbTestFlags) {
-      error('--remove-ab-test cannot be combined with variant or A/B config flags')
+      usageError('--remove-ab-test cannot be combined with variant or A/B config flags')
       process.exitCode = 1
 
       return
@@ -191,30 +206,12 @@ export default defineCommand({
       payload.variants = null
       payload.abTest = null
     } else {
-      let variants: Variant[] | null | undefined
+      let variants: BroadcastVariant[] | null | undefined
 
-      if (args['variants-json'] !== undefined) {
-        try {
-          variants = parseVariantsJson(String(args['variants-json']), true)
-        } catch {
-          error('Invalid --variants-json'); process.exitCode = 1
-
-          return
-        }
-      } else if (args.variant !== undefined) {
-        const list = Array.isArray(args.variant) ? args.variant : [args.variant]
-
-        try {
-          variants = list.map(parseVariantFlag)
-        } catch (e: unknown) {
-          error(e); process.exitCode = 1
-
-          return
-        }
-      }
-
-      if (variants && (variants.length < 2 || variants.length > 4)) {
-        error('A/B tests require 2 to 4 variants')
+      try {
+        variants = parseVariantOptions({ variants: args.variants, variant: optionValues(cmd, 'variant', args.variant) }, true)
+      } catch (err: unknown) {
+        error(err)
         process.exitCode = 1
 
         return
@@ -224,33 +221,30 @@ export default defineCommand({
         payload.variants = variants
       }
 
-      if (args['ab-test-json'] !== undefined) {
+      const givesAbTestShorthand =
+        args['ab-test-percent'] !== undefined ||
+        args['ab-test-eval-minutes'] !== undefined ||
+        args['ab-test-metric'] !== undefined
+
+      if (args['ab-test'] !== undefined && givesAbTestShorthand) {
+        usageError('--ab-test cannot be combined with --ab-test-percent, --ab-test-eval-minutes or --ab-test-metric')
+        process.exitCode = 1
+
+        return
+      }
+
+      if (args['ab-test'] !== undefined) {
         try {
-          payload.abTest = parseAbTestConfig(
-            JSON.parse(String(args['ab-test-json']))
-          )
-        } catch {
-          error('Invalid --ab-test-json. Use an object or null.')
+          payload.abTest = parseAbTestFlag(String(args['ab-test']))
+        } catch (err: unknown) {
+          error(err)
           process.exitCode = 1
 
           return
         }
-      } else if (
-        args['ab-test-percent'] !== undefined ||
-        args['ab-test-eval-minutes'] !== undefined ||
-        args['ab-test-metric'] !== undefined
-      ) {
+      } else if (givesAbTestShorthand) {
         try {
-          payload.abTest = {
-            testPercent: parseIntegerFlag(args['ab-test-percent'], '--ab-test-percent', 20, 5, 50),
-            evalAfterMinutes: parseIntegerFlag(args['ab-test-eval-minutes'], '--ab-test-eval-minutes', 240, 5, 4320),
-            winnerMetric: parseEnumFlag(
-              (args['ab-test-metric'] ?? 'open_rate').replace(/-/g, '_'),
-              '--ab-test-metric',
-              AB_TEST_METRICS,
-              { uppercase: true }
-            )
-          }
+          abTestChange = parseAbTestShorthand({ percent: args['ab-test-percent'], minutes: args['ab-test-eval-minutes'], metric: args['ab-test-metric'] })
         } catch (err: unknown) {
           error(err)
           process.exitCode = 1
@@ -260,8 +254,21 @@ export default defineCommand({
       }
     }
 
+    if (
+      abTestChange?.testPercent !== undefined &&
+      abTestChange.evalAfterMinutes !== undefined &&
+      abTestChange.winnerMetric !== undefined
+    ) {
+      payload.abTest = {
+        testPercent: abTestChange.testPercent,
+        evalAfterMinutes: abTestChange.evalAfterMinutes,
+        winnerMetric: abTestChange.winnerMetric
+      }
+      abTestChange = undefined
+    }
+
     try {
-      assertUpdateBroadcastRelationships(payload)
+      assertUpdateBroadcastRelationships({ ...payload, ...(abTestChange ? { abTest: abTestChange } : {}) })
     } catch (err: unknown) {
       error(err)
       process.exitCode = 1
@@ -269,12 +276,62 @@ export default defineCommand({
       return
     }
 
+    if (rejectEmptyUpdate({ ...payload, ...(abTestChange ? { abTest: abTestChange } : {}) }, [
+      'name',
+      'subject',
+      'sender-name',
+      'email',
+      'domain-id',
+      'reply-to',
+      'reply-to-inbound',
+      'body',
+      'body-file',
+      'style',
+      'target-type',
+      'audience-id',
+      'topic-id',
+      'segment-id',
+      'scheduled-at',
+      'include-list-unsubscribe-header',
+      'open-tracking',
+      'click-tracking',
+      'ab-test-percent',
+      'ab-test-eval-minutes',
+      'ab-test-metric',
+      'variant',
+      'variants',
+      'ab-test',
+      'remove-ab-test'
+    ])) {
+      return
+    }
+
     const client = await createClient(getClientOpts(args))
+
+    if (abTestChange) {
+      const change = abTestChange
+
+      try {
+        const { abTest } = await client.get<Pick<BroadcastDetail, 'abTest'>>(apiPath`/broadcasts/${args.id}`)
+
+        payload.abTest = {
+          testPercent: abTest?.testPercent ?? AB_TEST_DEFAULTS.testPercent,
+          evalAfterMinutes: abTest?.evalAfterMinutes ?? AB_TEST_DEFAULTS.evalAfterMinutes,
+          winnerMetric: abTest?.winnerMetric ?? AB_TEST_DEFAULTS.winnerMetric,
+          ...change
+        }
+      } catch (err: unknown) {
+        error(err)
+        process.exitCode = 1
+
+        return
+      }
+    }
 
     try {
       const broadcast = await withSpinner(
-        { start: 'Updating broadcast...', success: 'Broadcast updated' },
-        () => client.put<unknown>(`/broadcasts/${args.id}`, payload)
+        { start: 'Updating broadcast...' },
+        () => client.put<unknown>(apiPath`/broadcasts/${args.id}`, payload)
       )
 
       if (isJsonOutput(args)) {

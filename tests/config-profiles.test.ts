@@ -17,7 +17,7 @@ import {
   getProfileBaseUrl,
   resolveApiKey,
   storeApiKey
-} from '../src/lib/config'
+} from '../src/config/config'
 
 const originalFetch = globalThis.fetch
 const originalExitCode = process.exitCode
@@ -65,7 +65,7 @@ describe('custom CLI profiles', () => {
     const requests: string[] = []
     globalThis.fetch = (async input => {
       requests.push(String(input))
-      return Response.json({ items: [] })
+      return Response.json({ items: [], hasMore: false, nextCursor: null, prevCursor: null })
     }) as typeof fetch
 
     await runCommand(login, {

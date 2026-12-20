@@ -1,8 +1,8 @@
-import { runCliCommand } from './helpers/command'
 import { describe, expect, test } from 'bun:test'
 
 import inboundList from '../src/commands/inbound/list'
 import inboundStats from '../src/commands/inbound/stats'
+import { runCliCommand } from './helpers/command'
 
 describe('inbound filters', () => {
   test.each([
@@ -22,17 +22,20 @@ describe('inbound filters', () => {
     const result = await runCliCommand(inboundStats, [], {
       json: false,
       respond: () => Response.json({
-        total: 49, received: 0, processed: 48, bounced: 0, blocked: 1, spam: 1, failed: 0,
-        blocklistRejected: 3,
-        counts: { RECEIVED: 0, PROCESSED: 48, BOUNCED: 0, BLOCKED: 1, FAILED: 0 }
+        totalCount: 49,
+        countsByStatus: { RECEIVED: 0, PROCESSED: 48, BOUNCED: 0, BLOCKED: 1, FAILED: 0 },
+        spamCount: 1,
+        blocklistRejectedCount: 3
       })
     })
 
     expect(result.exitCode, result.stderr.join('\n')).toBe(0)
     expect(result.requests).toHaveLength(1)
     const output = result.stdout.join('\n')
-    expect(output).toMatch(/Total received\s+49/)
+    expect(output).toMatch(/Total stored\s+49/)
     expect(output).toMatch(/Pending\s+0/)
+    expect(output).toMatch(/Processed\s+48/)
+    expect(output).toMatch(/Blocked\s+1/)
     expect(output).toMatch(/Spam\s+1/)
     expect(output).toMatch(/Blocklist rejected this month\s+3/)
   })

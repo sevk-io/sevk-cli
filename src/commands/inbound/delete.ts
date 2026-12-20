@@ -1,35 +1,28 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json, success } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
+import { apiPath } from '~/api/api-path'
+import { globalArgs } from '~/args/args'
+import { runDelete } from '~/command/delete-command'
+import { inboundLabel, type InboundSummary } from '~/output/inbound-label'
+import { confirmationTarget } from '~/prompts/confirmation-target'
+import type { DeleteResponse } from '~/types/delete-response'
 
 export default defineCommand({
   meta: { name: 'delete', description: 'Delete an inbound email' },
   args: {
     ...globalArgs,
-    id: { type: 'positional', description: 'Inbound email ID', required: true }
+    id: { type: 'positional', description: 'Inbound email ID', required: true },
+    yes: { type: 'boolean', alias: 'y', description: 'Skip confirmation' }
   },
   async run({ args }) {
-    const client = await createClient(getClientOpts(args))
+    const path = apiPath`/inbound/${args.id}`
 
-    try {
-      const result = await withSpinner(
-        { start: 'Deleting inbound email...', success: 'Inbound email deleted' },
-        () => client.delete<{ id: string, deleted: true }>(`/inbound/${args.id}`)
-      )
-
-      if (isJsonOutput(args)) {
-        json(result ?? { id: args.id, deleted: true })
-      } else {
-        success('Inbound email deleted')
-      }
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
-      return
-    }
+    await runDelete({
+      args,
+      request: client => client.delete<DeleteResponse>(path),
+      question: async client => `Delete inbound email ${await confirmationTarget<InboundSummary>(client, path, args.id, inboundLabel)}?`,
+      start: 'Deleting inbound email...',
+      done: () => 'Inbound email deleted'
+    })
   }
 })

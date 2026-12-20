@@ -1,20 +1,12 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
-
-interface Email {
-  id: string
-  to: string | null
-  subject?: string | null
-  status: string
-  createdAt: string
-  scheduledAt?: string | null
-  cancelledAt?: string | null
-}
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
+import type { EmailRecord } from '~/types/email-record'
 
 export default defineCommand({
   meta: { name: 'get', description: 'Get email details' },
@@ -28,7 +20,7 @@ export default defineCommand({
     try {
       const email = await withSpinner(
         { start: 'Fetching email...' },
-        () => client.get<Email>(`/emails/${args.id}`)
+        () => client.get<EmailRecord>(apiPath`/emails/${args.id}`)
       )
 
       if (isJsonOutput(args)) {
@@ -38,10 +30,13 @@ export default defineCommand({
         keyValue([
           ['ID', email.id],
           ['To', email.to ?? ''],
-          ['Subject', email.subject || ''],
+          ['Subject', email.subject ?? ''],
           ['Status', email.status],
           ...(email.scheduledAt ? [['Scheduled', new Date(email.scheduledAt).toLocaleString()] as [string, string]] : []),
           ...(email.cancelledAt ? [['Cancelled', new Date(email.cancelledAt).toLocaleString()] as [string, string]] : []),
+          ...(email.workflowId ? [['Workflow', email.workflowId] as [string, string]] : []),
+          ...(email.workflowExecutionId ? [['Execution', email.workflowExecutionId] as [string, string]] : []),
+          ...(email.workflowStepKey ? [['Step', email.workflowStepKey] as [string, string]] : []),
           ['Created', new Date(email.createdAt).toLocaleString()]
         ])
         console.log()

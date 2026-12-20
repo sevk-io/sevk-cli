@@ -1,22 +1,23 @@
 import * as p from '@clack/prompts'
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { parseEnumFlag } from '~/lib/enum-flag'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { audienceVisibilityHelp, parseAudienceVisibility } from '~/args/audience-visibility'
+import { rejectEmptyFlags } from '~/args/empty-flag'
 import {
   error,
-  isInteractive,
   json,
-  success
-} from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
+  success,
+  usageError
+} from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { canPrompt } from '~/prompts/can-prompt'
+import { requiredAnswer } from '~/prompts/required-answer'
 
 interface Audience {
   id: string
 }
-
-const VISIBILITIES = ['PUBLIC', 'PRIVATE'] as const
 
 export default defineCommand({
   meta: { name: 'create', description: 'Create an audience' },
@@ -24,15 +25,25 @@ export default defineCommand({
     ...globalArgs,
     name: { type: 'string', description: 'Audience name' },
     description: { type: 'string', description: 'Audience description' },
-    'visibility': { type: 'string', description: 'Visibility: PUBLIC or PRIVATE (defaults to PRIVATE)' }
+    'visibility': { type: 'string', description: `${audienceVisibilityHelp} (defaults to PRIVATE)` }
   },
   async run({ args }) {
+    if (rejectEmptyFlags(args, ['name'])) {
+      return
+    }
+
+    const visibility = parseAudienceVisibility(args.visibility)
+
+    if (visibility === null) {
+      return
+    }
+
     let name = args.name
 
-    if (!name && isInteractive()) {
+    if (!name && canPrompt()) {
       const result = await p.text({
         message: 'Audience name',
-        validate: (v) => (!v ? 'Required' : undefined)
+        validate: requiredAnswer()
       })
 
       if (p.isCancel(result)) {
@@ -43,20 +54,7 @@ export default defineCommand({
     }
 
     if (!name) {
-      error('Name is required. Use --name.')
-      process.exitCode = 1
-
-      return
-    }
-
-    let visibility: typeof VISIBILITIES[number] | undefined
-
-    try {
-      visibility = parseEnumFlag(args.visibility, '--visibility', VISIBILITIES, {
-        uppercase: true
-      })
-    } catch (err: unknown) {
-      error(err)
+      usageError('Name is required. Use --name.')
       process.exitCode = 1
 
       return
@@ -75,7 +73,7 @@ export default defineCommand({
 
     try {
       const audience = await withSpinner(
-        { start: 'Creating audience...', success: 'Audience created' },
+        { start: 'Creating audience...' },
         () => client.post<Audience>('/audiences', body)
       )
 

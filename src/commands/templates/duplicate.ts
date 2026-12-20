@@ -1,32 +1,32 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json, success } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-
-interface Template {
-  id: string
-  title: string
-  content: string
-  style: string
-  createdAt: string
-  updatedAt: string
-}
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { error, json, success } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import type { Template } from '~/types/template-record'
 
 export default defineCommand({
   meta: { name: 'duplicate', description: 'Duplicate a template' },
   args: {
     ...globalArgs,
-    id: { type: 'positional', description: 'Template ID to duplicate', required: true }
+    id: { type: 'positional', description: 'Template ID to duplicate', required: true },
+    title: { type: 'string', description: 'Title of the copy (defaults to the source title with " (copy)")' }
   },
   async run({ args }) {
+    if (rejectEmptyFlags(args, ['title'])) {
+      return
+    }
+
     const client = await createClient(getClientOpts(args))
+    const body = args.title === undefined ? undefined : { title: args.title }
 
     try {
       const template = await withSpinner(
-        { start: 'Duplicating template...', success: 'Template duplicated' },
-        () => client.post<Template>(`/templates/${args.id}/duplicate`)
+        { start: 'Duplicating template...' },
+        () => client.post<Template>(apiPath`/templates/${args.id}/duplicate`, body)
       )
 
       if (isJsonOutput(args)) {

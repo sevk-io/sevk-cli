@@ -5,7 +5,7 @@ import {
   test
 } from 'bun:test'
 
-import { SevkClient } from '../src/lib/sevk-client'
+import { SevkClient } from '../src/api/sevk-client'
 
 const originalFetch = globalThis.fetch
 
@@ -18,7 +18,7 @@ describe('SevkClient query serialization', () => {
     let capturedUrl = ''
     globalThis.fetch = (async (input) => {
       capturedUrl = String(input)
-      return Response.json({ items: [] })
+      return Response.json({ items: [], hasMore: false, nextCursor: null, prevCursor: null })
     }) as typeof fetch
     const client = new SevkClient('sevk_test_key', 'https://api.example.com')
 

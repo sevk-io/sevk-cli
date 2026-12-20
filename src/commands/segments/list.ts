@@ -1,91 +1,49 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
+import { createClient } from '~/api/client'
+import type { PaginationResult } from '~/api/pagination'
 import {
-  assertCursorExclusive,
   paginationArgs,
   paginationQuery,
-  printPaginationInfo
-} from '~/lib/pagination'
-import type { SegmentGroup, SegmentRule } from '~/lib/segment-input'
-import { withSpinner } from '~/lib/spinner'
-import { table } from '~/lib/table'
-
-interface Segment {
-  id: string
-  name: string
-  operator: string
-  rules: SegmentRule[]
-  limitToTopics: string[]
-  groups: SegmentGroup[] | null
-  lastRunAt: string | null
-  lastRunCount: number | null
-  createdAt: string
-  updatedAt: string
-}
-
-interface SegmentListResponse {
-  items: Segment[]
-  total?: number
-  hasMore?: boolean
-  nextCursor?: string | null
-  prevCursor?: string | null
-}
+  rejectInvalidPagination
+} from '~/api/pagination'
+import { getClientOpts, globalArgs } from '~/args/args'
+import { audienceFilterQuery } from '~/args/audience-filter'
+import { runListCommand } from '~/command/list-command'
+import { table } from '~/output/table'
+import type { Segment } from '~/types/segment-record'
 
 export default defineCommand({
-  meta: { name: 'list', description: 'List segments in an audience' },
+  meta: { name: 'list', description: 'List segments' },
   args: {
     ...globalArgs,
     ...paginationArgs,
-    'audience-id': { type: 'string', description: 'Audience ID', required: true },
+    'audience-id': { type: 'string', description: 'Only segments in this audience' },
     search: { type: 'string', description: 'Search by name' }
   },
-  async run({ args }) {
-    try {
-      assertCursorExclusive(args)
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
+  async run({ args, rawArgs }) {
+    const filter = audienceFilterQuery(args)
 
+    if (filter === undefined || rejectInvalidPagination(args)) {
       return
     }
 
     const client = await createClient(getClientOpts(args))
 
-    const query = paginationQuery(args)
-
-    if (args.search) {
-      query.search = args.search
-    }
-
-    try {
-      const result = await withSpinner(
-        { start: 'Fetching segments...' },
-        () => client.get<SegmentListResponse>(`/audiences/${args['audience-id']}/segments`, query)
-      )
-
-      if (isJsonOutput(args)) {
-        json(result)
-
-        return
-      }
-
-      table(result.items, [
+    await runListCommand({
+      name: 'sevk segments list',
+      rawArgs,
+      args,
+      loading: 'Fetching segments...',
+      fetch: pagination => client.get<PaginationResult<Segment>>('/segments', { ...paginationQuery(pagination), ...filter }),
+      render: items => table(items, [
         { key: 'id', label: 'ID' },
-        { key: 'name', label: 'Name' },
+        { key: 'name', label: 'Name', shorten: true },
         { key: 'operator', label: 'Op' },
-        { key: 'rules', label: 'Rules', format: (v: unknown) => String(Array.isArray(v) ? v.length : 0) },
+        { key: 'rules', label: 'Rules', format: (rules: Segment['rules']) => String(rules.length) },
         { key: 'lastRunCount', label: 'Last count', format: (v: unknown) => v == null ? '-' : String(v) },
         { key: 'createdAt', label: 'Created', format: (v: string) => new Date(v).toLocaleDateString() }
       ])
-      printPaginationInfo('sevk segments list', args, result)
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
-      return
-    }
+    })
   }
 })

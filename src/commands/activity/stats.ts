@@ -1,27 +1,11 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
-
-interface ActivityStats {
-  totalEmails?: number
-  sentEmails?: number
-  deliveredEmails?: number
-  openedEmails?: number
-  clickedEmails?: number
-  bouncedEmails?: number
-  marketingEmails?: number
-  transactionalEmails?: number
-  rates?: {
-    delivery: number
-    open: number
-    click: number
-    bounce: number
-  }
-}
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
+import type { ActivityStats } from '~/types/activity-stats'
 
 export default defineCommand({
   meta: { name: 'stats', description: 'Get project activity statistics' },
@@ -42,25 +26,21 @@ export default defineCommand({
       } else {
         console.log()
         keyValue([
-          ['Total Emails', String(data.totalEmails ?? '-')],
-          ['Sent', String(data.sentEmails ?? '-')],
-          ['Delivered', String(data.deliveredEmails ?? '-')],
-          ['Opened', String(data.openedEmails ?? '-')],
-          ['Clicked', String(data.clickedEmails ?? '-')],
-          ['Bounced', String(data.bouncedEmails ?? '-')],
-          ['Marketing', String(data.marketingEmails ?? '-')],
-          ['Transactional', String(data.transactionalEmails ?? '-')]
+          ['Sent', String(data.sentCount)],
+          ['Delivered', String(data.deliveredCount)],
+          ['Opened', String(data.openedCount)],
+          ['Clicked', String(data.clickedCount)],
+          ['Bounced', String(data.bouncedCount)],
+          ['Marketing', String(data.marketingCount)],
+          ['Transactional', String(data.transactionalCount)]
         ])
-        if (data.rates) {
-          console.log()
-          keyValue([
-            ['Delivery Rate', `${data.rates.delivery}%`],
-            ['Open Rate', `${data.rates.open}%`],
-            ['Click Rate', `${data.rates.click}%`],
-            ['Bounce Rate', `${data.rates.bounce}%`]
-          ])
-        }
-
+        console.log()
+        keyValue([
+          ['Delivery Rate', `${data.rates.delivery}%`],
+          ['Open Rate', `${data.rates.open}%`],
+          ['Click Rate', `${data.rates.click}%`],
+          ['Bounce Rate', `${data.rates.bounce}%`]
+        ])
         console.log()
       }
     } catch (err: unknown) {

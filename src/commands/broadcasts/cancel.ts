@@ -1,18 +1,21 @@
-import * as p from '@clack/prompts'
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
+import { apiPath } from '~/api/api-path'
+import { lazyClient } from '~/api/lazy-client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { broadcastLabel, type BroadcastSummary } from '~/output/broadcast-label'
 import {
   error,
-  isInteractive,
   json,
   success
-} from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
+} from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { confirmAction } from '~/prompts/confirm'
+import { confirmationTarget } from '~/prompts/confirmation-target'
 
-interface CancelResponse {
-  cancelledJobs?: number | null
+interface CancelledBroadcast {
+  id: string
+  status: string
 }
 
 export default defineCommand({
@@ -23,31 +26,27 @@ export default defineCommand({
     yes: { type: 'boolean', alias: 'y', description: 'Skip confirmation' }
   },
   async run({ args }) {
-    if (!args.yes && isInteractive()) {
-      const confirm = await p.confirm({ message: `Cancel broadcast ${args.id}?` })
+    const path = apiPath`/broadcasts/${args.id}/cancel`
+    const connect = lazyClient(getClientOpts(args))
 
-      if (p.isCancel(confirm) || !confirm) {
-        return
-      }
+    if (!await confirmAction(async () => `Cancel broadcast ${await confirmationTarget<BroadcastSummary>(await connect(), apiPath`/broadcasts/${args.id}`, args.id, broadcastLabel)}?`, args.yes)) {
+      return
     }
 
-    const client = await createClient(getClientOpts(args))
+    const client = await connect()
 
     try {
       const result = await withSpinner(
-        { start: 'Cancelling broadcast...', success: 'Broadcast cancelled' },
-        () => client.post<CancelResponse>(`/broadcasts/${args.id}/cancel`)
+        { start: 'Cancelling broadcast...' },
+        () => client.post<CancelledBroadcast>(path)
       )
 
       if (isJsonOutput(args)) {
         json(result)
+      } else if (result.status === 'CANCELLED') {
+        success(`Broadcast ${result.id} cancelled`)
       } else {
-        const cancelledJobs = result?.cancelledJobs ?? 0
-        const drainedNote = cancelledJobs > 0
-          ? `, ${cancelledJobs.toLocaleString()} queued jobs drained`
-          : ''
-
-        success(`Status: CANCELLING${drainedNote}. Final CANCELLED status posts asynchronously after background cleanup.`)
+        success(`Cancellation requested for broadcast ${result.id} (status: ${result.status})`)
       }
     } catch (err: unknown) {
       error(err)

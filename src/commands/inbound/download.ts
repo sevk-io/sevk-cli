@@ -1,16 +1,12 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
-
-interface DownloadResponse {
-  url: string
-  filename?: string | null
-  mimeType?: string | null
-}
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
+import type { InboundAttachmentDownload } from '~/types/inbound-email'
 
 export default defineCommand({
   meta: { name: 'download', description: 'Get a short-lived download URL for an inbound attachment' },
@@ -25,7 +21,7 @@ export default defineCommand({
     try {
       const result = await withSpinner(
         { start: 'Generating download URL...' },
-        () => client.get<DownloadResponse>(`/inbound/${args.id}/attachments/${args['attachment-id']}/download`)
+        () => client.get<InboundAttachmentDownload>(apiPath`/inbound/${args.id}/attachments/${args['attachment-id']}/download`)
       )
 
       if (isJsonOutput(args)) {
@@ -36,8 +32,8 @@ export default defineCommand({
 
       console.log()
       keyValue([
-        ['Filename', result.filename || '-'],
-        ['MIME type', result.mimeType || '-'],
+        ['Filename', result.filename],
+        ['Content type', result.contentType],
         ['URL', result.url]
       ])
       console.log()

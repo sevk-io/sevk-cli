@@ -1,17 +1,12 @@
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json } from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
-import { keyValue } from '~/lib/table'
-
-interface Audience {
-  id: string
-  name: string
-  contactsCount?: number
-  createdAt: string
-}
+import { apiPath } from '~/api/api-path'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { error, json } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
+import { keyValue } from '~/output/table'
+import type { Audience } from '~/types/audience-record'
 
 export default defineCommand({
   meta: { name: 'get', description: 'Get audience details' },
@@ -25,7 +20,7 @@ export default defineCommand({
     try {
       const audience = await withSpinner(
         { start: 'Fetching audience...' },
-        () => client.get<Audience>(`/audiences/${args.id}`)
+        () => client.get<Audience>(apiPath`/audiences/${args.id}`)
       )
 
       if (isJsonOutput(args)) {
@@ -35,7 +30,7 @@ export default defineCommand({
         keyValue([
           ['ID', audience.id],
           ['Name', audience.name],
-          ['Contacts', String(audience.contactsCount ?? '-')],
+          ['Contacts', String(audience.contactsCount)],
           ['Created', new Date(audience.createdAt).toLocaleString()]
         ])
         console.log()

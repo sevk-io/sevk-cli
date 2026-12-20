@@ -1,17 +1,21 @@
-import { access, stat } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 
 import { defineCommand } from 'citty'
-import pc from 'picocolors'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { DEFAULT_BASE_URL } from '~/lib/client'
+import { validateApiKeyAgainstApi } from '~/api/auth-validation'
+import { DEFAULT_BASE_URL, SevkApiError, SevkClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
 import {
   getConfigPath,
   maskKey,
   resolveApiKey,
-  validateBaseUrl
-} from '~/lib/config'
-import { json } from '~/lib/output'
+  validateBaseUrl,
+  verifyConfigFile
+} from '~/config/config'
+import { credentialsModeCheck } from '~/config/credentials-mode'
+import { pc } from '~/output/colors'
+import { loginCommand } from '~/output/command-hint'
+import { errorBody, json } from '~/output/output'
 
 import { version } from '../../package.json'
 
@@ -19,6 +23,7 @@ interface Check {
   name: string
   status: 'pass' | 'warn' | 'fail'
   message: string
+  error?: Record<string, unknown>
 }
 
 export default defineCommand({
@@ -47,40 +52,46 @@ export default defineCommand({
     })
 
     let resolved: Awaited<ReturnType<typeof resolveApiKey>> = null
+    let readError: string | undefined
 
     try {
       resolved = await resolveApiKey(getClientOpts(args))
-      if (resolved) {
-        checks.push({
-          name: 'API Key',
-          status: 'pass',
-          message: `${maskKey(resolved.key)} (source: ${resolved.source})`
-        })
-      } else {
-        checks.push({
-          name: 'API Key',
-          status: 'fail',
-          message: 'No API key found. Run `sevk login`.'
-        })
-      }
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : undefined
-
-      checks.push({
-        name: 'API Key',
-        status: 'fail',
-        message: message || 'Could not read credentials.'
-      })
+      readError = (err instanceof Error ? err.message : undefined) || 'Could not read credentials.'
     }
 
-    const baseUrl = resolved?.baseUrl || DEFAULT_BASE_URL
+    const baseUrl = (resolved?.baseUrl || args['base-url'] || DEFAULT_BASE_URL).replace(/\/+$/, '')
     const baseUrlErr = validateBaseUrl(baseUrl)
+
+    if (readError) {
+      checks.push({ name: 'API Key', status: 'fail', message: readError })
+    } else if (!resolved) {
+      checks.push({ name: 'API Key', status: 'fail', message: `No API key found. Run \`${loginCommand({ profile: args.profile, 'base-url': args['base-url'] })}\`.` })
+    } else {
+      const label = `${maskKey(resolved.key)} (source: ${resolved.source})`
+
+      if (baseUrlErr) {
+        checks.push({ name: 'API Key', status: 'fail', message: `${label} could not be validated: ${baseUrlErr}` })
+      } else {
+        const rejection = await validateApiKeyAgainstApi(new SevkClient(resolved.key, baseUrl)).then(() => undefined, (err: unknown) => err)
+
+        if (rejection === undefined) {
+          checks.push({ name: 'API Key', status: 'pass', message: label })
+        } else {
+          const body = errorBody(rejection)
+          const unvalidated = rejection instanceof SevkApiError && rejection.statusCode === 0
+
+          checks.push({ name: 'API Key', status: 'fail', message: `${label}${unvalidated ? ' could not be validated' : ''}: ${String(body.message)}`, error: body })
+        }
+      }
+    }
 
     if (baseUrlErr) {
       checks.push({ name: 'API Connection', status: 'fail', message: baseUrlErr })
     } else {
       try {
-        const res = await fetch(`${baseUrl}/health`)
+        const res = await fetch(`${baseUrl}/health`, { redirect: 'manual' })
+        const location = res.headers.get('location')
 
         if (res.ok) {
           checks.push({
@@ -91,8 +102,8 @@ export default defineCommand({
         } else {
           checks.push({
             name: 'API Connection',
-            status: 'warn',
-            message: `${baseUrl} responded with ${res.status}`
+            status: 'fail',
+            message: `${baseUrl} responded with ${res.status}${location ? ` redirecting to ${location}` : ''}`
           })
         }
       } catch {
@@ -104,36 +115,22 @@ export default defineCommand({
       }
     }
 
-    let configExists = false
+    const configCheck = await verifyConfigFile().then(
+      exists => ({ exists, error: undefined }),
+      (err: unknown) => ({ exists: false, error: err instanceof Error ? err.message : String(err) })
+    )
+    const configExists = configCheck.exists
 
-    try {
-      await access(getConfigPath()); configExists = true
-    } catch { /* ignore */ }
-
-    checks.push({
-      name: 'Config',
-      status: 'pass',
-      message: `${getConfigPath()}${configExists ? '' : pc.dim(' (not created yet)')}`
-    })
+    checks.push(configCheck.error === undefined
+      ? { name: 'Config', status: 'pass', message: `${getConfigPath()}${configExists ? '' : ' (not created yet)'}` }
+      : { name: 'Config', status: 'fail', message: configCheck.error })
 
     if (configExists && process.platform !== 'win32') {
-      try {
-        const { mode } = await stat(getConfigPath())
+      const mode = await stat(getConfigPath()).then(stats => stats.mode, () => undefined)
 
-        if (mode & 0o077) {
-          checks.push({
-            name: 'Config Permissions',
-            status: 'warn',
-            message: `Credentials file is group/other-readable (mode ${(mode & 0o777).toString(8)}). Run \`chmod 600 ${getConfigPath()}\`.`
-          })
-        } else {
-          checks.push({
-            name: 'Config Permissions',
-            status: 'pass',
-            message: 'Credentials file is owner-only (600)'
-          })
-        }
-      } catch { /* ignore */ }
+      if (mode !== undefined) {
+        checks.push({ name: 'Config Permissions', ...credentialsModeCheck(mode, getConfigPath()) })
+      }
     }
 
     if (jsonMode) {

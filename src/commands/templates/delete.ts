@@ -1,15 +1,9 @@
-import * as p from '@clack/prompts'
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import {
-  error,
-  isInteractive,
-  json,
-  success
-} from '~/lib/output'
-import { withSpinner } from '~/lib/spinner'
+import { apiPath } from '~/api/api-path'
+import { globalArgs } from '~/args/args'
+import { runDelete } from '~/command/delete-command'
+import type { DeleteResponse } from '~/types/delete-response'
 
 export default defineCommand({
   meta: { name: 'delete', description: 'Delete a template' },
@@ -19,32 +13,14 @@ export default defineCommand({
     yes: { type: 'boolean', alias: 'y', description: 'Skip confirmation' }
   },
   async run({ args }) {
-    if (!args.yes && isInteractive()) {
-      const confirm = await p.confirm({ message: `Delete template ${args.id}?` })
+    const path = apiPath`/templates/${args.id}`
 
-      if (p.isCancel(confirm) || !confirm) {
-        return
-      }
-    }
-
-    const client = await createClient(getClientOpts(args))
-
-    try {
-      const result = await withSpinner(
-        { start: 'Deleting template...', success: 'Template deleted' },
-        () => client.delete<{ id: string, deleted: true }>(`/templates/${args.id}`)
-      )
-
-      if (isJsonOutput(args)) {
-        json(result ?? { id: args.id, deleted: true })
-      } else {
-        success('Template deleted')
-      }
-    } catch (err: unknown) {
-      error(err)
-      process.exitCode = 1
-
-      return
-    }
+    await runDelete({
+      args,
+      request: client => client.delete<DeleteResponse>(path),
+      question: () => `Delete template ${args.id}?`,
+      start: 'Deleting template...',
+      done: () => 'Template deleted'
+    })
   }
 })

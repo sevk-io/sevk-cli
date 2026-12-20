@@ -1,15 +1,19 @@
-import { readFile } from 'node:fs/promises'
-
 import { defineCommand } from 'citty'
 
-import { getClientOpts, globalArgs, isJsonOutput } from '~/lib/args'
-import { createClient } from '~/lib/client'
-import { error, json, success } from '~/lib/output'
+import { createClient } from '~/api/client'
+import { getClientOpts, globalArgs, isJsonOutput } from '~/args/args'
+import { rejectEmptyFlags } from '~/args/empty-flag'
+import { parseEnumFlag } from '~/args/enum-flag'
+import { fileFieldsHelp } from '~/input/file-fields'
+import { readJsonObjectFile } from '~/input/json-file'
 import {
+  BOOLEAN_OPERATORS,
   parseSegmentDefinition,
+  SEGMENT_FILE_FIELDS,
   type SegmentDefinition
-} from '~/lib/segment-input'
-import { withSpinner } from '~/lib/spinner'
+} from '~/input/segment-input'
+import { error, json, success } from '~/output/output'
+import { withSpinner } from '~/output/spinner'
 
 interface Segment {
   id: string
@@ -21,51 +25,50 @@ export default defineCommand({
     ...globalArgs,
     'audience-id': { type: 'string', description: 'Audience ID', required: true },
     name: { type: 'string', description: 'Segment name', required: true },
-    file: { type: 'string', description: 'JSON file containing rules and operator (and optional limitToTopics, groups)' },
-    operator: { type: 'string', description: 'Top-level operator: AND or OR (default: AND, ignored when --file is given)' }
+    file: { type: 'string', description: fileFieldsHelp(SEGMENT_FILE_FIELDS, ['rules', 'operator']) },
+    operator: { type: 'string', description: `Top-level operator: ${BOOLEAN_OPERATORS.join(' or ')} (default: AND, ignored when --file is given)` }
   },
   async run({ args }) {
+    if (rejectEmptyFlags(args, ['file', 'audience-id', 'name'])) {
+      return
+    }
+
     let definition: SegmentDefinition
 
     if (args.file) {
       try {
-        const raw = await readFile(args.file, 'utf-8')
         definition = parseSegmentDefinition(
-          JSON.parse(raw),
+          await readJsonObjectFile(args.file),
           true
         ) as SegmentDefinition
       } catch (err: unknown) {
-        error(`Cannot read or parse file: ${err instanceof Error ? err.message : String(err)}`)
+        error(err)
         process.exitCode = 1
 
         return
       }
     } else {
-      const operator = (args.operator ?? 'AND').toUpperCase()
-      if (operator !== 'AND' && operator !== 'OR') {
-        error('--operator must be AND or OR')
+      try {
+        definition = { rules: [], operator: parseEnumFlag(args.operator, '--operator', BOOLEAN_OPERATORS, { defaultValue: 'AND', uppercase: true }) }
+      } catch (err: unknown) {
+        error(err)
         process.exitCode = 1
 
         return
       }
-      definition = { rules: [], operator }
     }
 
     const client = await createClient(getClientOpts(args))
     const payload = {
-      name: args.name,
-      rules: definition.rules,
-      operator: definition.operator,
-      ...(definition.limitToTopics
-        ? { limitToTopics: definition.limitToTopics }
-        : {}),
-      ...(definition.groups ? { groups: definition.groups } : {})
+      ...definition,
+      audienceId: args['audience-id'],
+      name: args.name
     }
 
     try {
       const segment = await withSpinner(
-        { start: 'Creating segment...', success: 'Segment created' },
-        () => client.post<Segment>(`/audiences/${args['audience-id']}/segments`, payload)
+        { start: 'Creating segment...' },
+        () => client.post<Segment>('/segments', payload)
       )
 
       if (isJsonOutput(args)) {
